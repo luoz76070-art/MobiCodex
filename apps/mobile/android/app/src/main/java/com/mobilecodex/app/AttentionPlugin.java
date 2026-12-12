@@ -19,7 +19,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
-import java.util.Objects;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** F1 bridge: the page configures and starts the notification service and hears which thread a tap opened. */
 @CapacitorPlugin(name = "Attention", permissions = {
@@ -31,7 +32,7 @@ public class AttentionPlugin extends Plugin {
         AttentionConfig.appVisible = true;
         // Channels exist from the start, so the settings page can read and open them before the first task.
         AttentionNotifications.channels(getContext());
-        handleIntent(getActivity().getIntent());
+        MainActivity.forwardAttention(this, getActivity().getIntent());
     }
 
     @Override
@@ -42,15 +43,23 @@ public class AttentionPlugin extends Plugin {
 
     @PluginMethod
     public void configure(PluginCall call) {
-        String endpoint = call.getString("endpoint", ""), token = call.getString("token", "");
-        boolean changed = !Objects.equals(endpoint, AttentionConfig.endpoint) || !Objects.equals(token, AttentionConfig.token);
-        AttentionConfig.endpoint = endpoint;
-        AttentionConfig.token = token;
+        JSONArray targets = call.getArray("targets");
+        AttentionConfig config = new AttentionConfig(call.getString("activeProfileId"));
+        if (targets == null) {
+            config.add(null, "", call.getString("endpoint", ""), call.getString("token", ""));
+        } else {
+            for (int i = 0; i < targets.length() && config.targets.size() < AttentionConfig.MAX_TARGETS; i++) {
+                JSONObject target = targets.optJSONObject(i);
+                if (target == null) continue;
+                config.add(target.optString("profileId"), target.optString("name"),
+                    target.optString("endpoint"), target.optString("token"));
+            }
+        }
         AttentionConfig.finished = Boolean.TRUE.equals(call.getBoolean("finished", true));
         AttentionConfig.approvals = Boolean.TRUE.equals(call.getBoolean("approvals", true));
         AttentionConfig.offline = Boolean.TRUE.equals(call.getBoolean("offline", true));
-        if (!AttentionConfig.ready() || (!AttentionConfig.finished && !AttentionConfig.approvals && !AttentionConfig.offline)) AttentionService.stop();
-        else if (changed) AttentionService.reconnect();
+        AttentionConfig.current = config;
+        if (!AttentionConfig.ready()) AttentionService.stop();
         else AttentionService.settingsChanged();
         call.resolve(state());
     }
@@ -58,7 +67,7 @@ public class AttentionPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         JSObject result = state();
-        if (!AttentionConfig.ready() || (!AttentionConfig.finished && !AttentionConfig.approvals && !AttentionConfig.offline)) {
+        if (!AttentionConfig.ready()) {
             result.put("started", false);
             call.resolve(result);
             return;
@@ -129,16 +138,12 @@ public class AttentionPlugin extends Plugin {
     }
 
     /** A notification tap: the page opens the thread; retained until a listener is attached. */
-    void handleIntent(Intent intent) {
-        if (intent == null || !AttentionNotifications.OPEN_ACTION.equals(intent.getAction())) return;
-        String key = intent.getStringExtra(AttentionNotifications.EXTRA_KEY);
-        if (key == null) return;
+    void attentionOpen(String key, String title, String profileId) {
         JSObject open = new JSObject();
         open.put("key", key);
-        open.put("title", intent.getStringExtra(AttentionNotifications.EXTRA_TITLE));
-        intent.setAction(Intent.ACTION_MAIN);
-        intent.removeExtra(AttentionNotifications.EXTRA_KEY);
-        notifyListeners("open", open, true);
+        open.put("title", title);
+        if (profileId != null) open.put("profileId", profileId);
+        notifyListeners(profileId == null ? "open" : "attentionOpen", open, true);
     }
 
     private JSObject state() {
