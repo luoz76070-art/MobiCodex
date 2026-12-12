@@ -1,8 +1,13 @@
 import { validateFeedbackInput, type FeedbackInput, type FeedbackItem } from './model';
-export type QueuedFeedback = { scope: string; input: FeedbackInput; createdAt: string };
+/** Set when the computer refused the entry (400/413/422); such an entry waits for the user instead of being re-sent. */
+export type FeedbackRejection = { status: number; code?: string; at: string };
+/** `screenshot` only appears on entries queued by builds before 0.4.4. */
+export type QueuedFeedback = { scope: string; input: FeedbackInput & { screenshot?: unknown }; createdAt: string; rejected?: FeedbackRejection };
 export type FeedbackQueueStorage = {
   list(scope: string): Promise<QueuedFeedback[]>;
   add(record: QueuedFeedback): Promise<void>;
+  /** Replaces the record with the same scope and clientId (records or clears a rejection). */
+  put(record: QueuedFeedback): Promise<void>;
   remove(scope: string, clientId: string): Promise<void>;
 };
 export const feedbackQueueLimits = { count: 20, bytes: 30 * 1024 * 1024 };
@@ -39,6 +44,7 @@ export function feedbackQueueStorage(): FeedbackQueueStorage {
         if (!entries.some(entry => entry.input.clientId === record.input.clientId)) store.add(record);
       };
     }),
+    put: record => transaction<void>('readwrite', store => { store.put(record); }),
     remove: (scope, id) => transaction<void>('readwrite', store => { store.delete([scope, id]); }),
   };
 }
@@ -54,12 +60,20 @@ export function createFeedbackSender(options: { scope: string; storage: Feedback
         const entries = await options.storage.list(options.scope);
         let rejected: unknown;
         for (const entry of entries) {
+          // Refused once, refused again: an old screenshot can weigh megabytes, so it waits for the user.
+          if (entry.rejected) continue;
           if (!options.active()) return;
           let receipt: FeedbackItem;
           try { receipt = await options.post(entry.input); }
           catch (error) {
             // Keep an invalid item for review, but do not let it block other independent feedback.
-            if ([400, 413, 422].includes((error as { status?: number }).status ?? 0)) { rejected = error; continue; }
+            const status = (error as { status?: number }).status ?? 0;
+            if ([400, 413, 422].includes(status)) {
+              if (!options.active()) return;
+              const code = (error as { code?: unknown }).code;
+              await options.storage.put({ ...entry, rejected: { status, ...(typeof code === 'string' ? { code } : {}), at: new Date().toISOString() } });
+              options.changed(); rejected = error; continue;
+            }
             throw error;
           }
           if (receipt.clientId !== entry.input.clientId || !receipt.id || !receipt.status) throw new Error('反馈回执不匹配，已保留待发记录。');
@@ -73,4 +87,27 @@ export function createFeedbackSender(options: { scope: string; storage: Feedback
     return pending;
   }
   return { flush };
+}
+
+/** What the computer refused, in the user's words. */
+export function feedbackRejectionText(entry: QueuedFeedback) {
+  const code = entry.rejected?.code;
+  if (code === 'feedback_invalid_image') return '附带的截图电脑不接受';
+  if (code === 'feedback_image_too_large' || entry.rejected?.status === 413) return '附带的截图太大';
+  if (code === 'feedback_unknown_target') return '电脑上已经没有所选的仓库';
+  return '内容格式电脑不接受';
+}
+export function feedbackRequeueLabel(entry: QueuedFeedback) {
+  if (entry.rejected?.code === 'feedback_unknown_target') return '改为只存到电脑后重发';
+  return entry.input.screenshot !== undefined ? '去掉截图后重发' : '重发';
+}
+/** Queues a refused entry again without what the computer refused: an old screenshot, or a repo it no longer offers. */
+export async function requeueRejectedFeedback(storage: FeedbackQueueStorage, scope: string, clientId: string) {
+  const entry = (await storage.list(scope)).find(item => item.input.clientId === clientId);
+  if (!entry?.rejected) return false;
+  const { screenshot: _screenshot, ...input } = entry.input;
+  const kept: FeedbackInput = { ...input };
+  if (entry.rejected.code === 'feedback_unknown_target') delete kept.target;
+  await storage.put({ scope: entry.scope, input: kept, createdAt: entry.createdAt });
+  return true;
 }
