@@ -44,9 +44,22 @@ public class MainActivity extends BridgeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         PluginHandle handle = getBridge() == null ? null : getBridge().getPlugin("Attention");
-        if (handle != null && handle.getInstance() instanceof AttentionPlugin) ((AttentionPlugin) handle.getInstance()).handleIntent(intent);
+        if (handle != null && handle.getInstance() instanceof AttentionPlugin) forwardAttention((AttentionPlugin) handle.getInstance(), intent);
         PluginHandle intake = getBridge() == null ? null : getBridge().getPlugin("Intake");
         if (intake != null && intake.getInstance() instanceof IntakePlugin) ((IntakePlugin) intake.getInstance()).handleIntent(intent);
+    }
+
+    /** Consume the same extras once, whether launching cold or returning to the existing activity. */
+    static void forwardAttention(AttentionPlugin plugin, Intent intent) {
+        if (intent == null || !AttentionNotifications.OPEN_ACTION.equals(intent.getAction())) return;
+        String key = intent.getStringExtra(AttentionNotifications.EXTRA_KEY);
+        if (key == null) return;
+        String title = intent.getStringExtra(AttentionNotifications.EXTRA_TITLE);
+        String profileId = intent.getStringExtra(AttentionNotifications.EXTRA_PROFILE_ID);
+        intent.setAction(Intent.ACTION_MAIN);
+        intent.removeExtra(AttentionNotifications.EXTRA_KEY);
+        intent.removeExtra(AttentionNotifications.EXTRA_PROFILE_ID);
+        plugin.attentionOpen(key, title, profileId);
     }
 
     @Override

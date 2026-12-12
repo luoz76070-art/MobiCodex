@@ -26,6 +26,7 @@ final class AttentionNotifications {
     static final String OPEN_ACTION = "com.mobilecodex.app.OPEN_ATTENTION";
     static final String EXTRA_KEY = "mobicodexAttentionKey";
     static final String EXTRA_TITLE = "mobicodexAttentionTitle";
+    static final String EXTRA_PROFILE_ID = "mobicodex.profileId";
     private static final int AMBER = 0xFFF59E0B;
 
     private AttentionNotifications() {}
@@ -61,11 +62,17 @@ final class AttentionNotifications {
 
     static int requestId(String key, String request) { return ("request|" + key + "|" + request).hashCode(); }
 
-    static PendingIntent open(Context context, String key, String title) {
+    static int requestCode(Intent intent, String profileId, String key) {
+        // Android ignores extras when matching PendingIntents. The category also guards hash collisions.
+        if (profileId != null) intent.putExtra(EXTRA_PROFILE_ID, profileId).addCategory("mobicodex.profile." + profileId);
+        return AttentionConfig.scope(profileId, key).hashCode();
+    }
+
+    static PendingIntent open(Context context, String key, String title, String profileId) {
         Intent intent = new Intent(context, MainActivity.class).setAction(OPEN_ACTION)
             .putExtra(EXTRA_KEY, key).putExtra(EXTRA_TITLE, title)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return PendingIntent.getActivity(context, ("open|" + key).hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return PendingIntent.getActivity(context, requestCode(intent, profileId, "open|" + key), intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     static NotificationCompat.Builder builder(Context context, String channel) {
@@ -82,16 +89,16 @@ final class AttentionNotifications {
     }
 
     @SuppressLint("MissingPermission") // Checked: areNotificationsEnabled() covers the Android 13 runtime permission.
-    static void post(Context context, int id, NotificationCompat.Builder builder) {
+    static void post(Context context, String profileId, int id, NotificationCompat.Builder builder) {
         NotificationManagerCompat manager = NotificationManagerCompat.from(context);
-        if (manager.areNotificationsEnabled()) manager.notify(id, builder.build());
+        if (manager.areNotificationsEnabled()) manager.notify(profileId, id, builder.build());
     }
 
-    static void cancel(Context context, int id) { NotificationManagerCompat.from(context).cancel(id); }
+    static void cancel(Context context, String profileId, int id) { NotificationManagerCompat.from(context).cancel(profileId, id); }
 
     /** Replaces an approval notification with the outcome of its button. */
-    static void outcome(Context context, int id, String key, String title, String text) {
-        post(context, id, privately(context, builder(context, ACTION).setContentTitle(title).setContentText(text)
-            .setContentIntent(open(context, key, title)).setAutoCancel(true).setTimeoutAfter(60_000), ACTION));
+    static void outcome(Context context, String profileId, int id, String key, String title, String heading, String text) {
+        post(context, profileId, id, privately(context, builder(context, ACTION).setContentTitle(heading).setContentText(text)
+            .setContentIntent(open(context, key, title, profileId)).setAutoCancel(true).setTimeoutAfter(60_000), ACTION));
     }
 }
