@@ -15,9 +15,21 @@ export function profileScope(profile: ConnectionProfile) {
   return `${profile.id}:${profile.cacheNamespace ?? profile.updatedAt}:${normalizeEndpoint(profile.endpoint)}`;
 }
 
+/** The untouched profile a fresh install starts with: loopback, never paired, never named. */
+export function isPlaceholderProfile(profile: ConnectionProfile) {
+  if (profile.token || profile.customName || profile.computerName || profile.computerId) return false;
+  try {
+    const host = new URL(normalizeEndpoint(profile.endpoint)).hostname;
+    return host === "127.0.0.1" || host === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 export function pairedProfile(current: ConnectionProfile, endpoint: string, token: string, forceNew: boolean): ConnectionProfile {
   const normalized = normalizeEndpoint(endpoint);
-  const create = forceNew || normalized !== normalizeEndpoint(current.endpoint);
+  // The first pairing takes over the placeholder instead of leaving it behind as an empty computer.
+  const create = !isPlaceholderProfile(current) && (forceNew || normalized !== normalizeEndpoint(current.endpoint));
   return {
     ...(create ? { id: crypto.randomUUID() } : current),
     name: profileNameFromEndpoint(normalized), endpoint: normalized, token,

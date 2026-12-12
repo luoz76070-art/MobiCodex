@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, assertSecureEndpoint, buildUrl, normalizeEndpoint, toFriendlyFetchError } from "./http";
 import { GatewayPanel } from "./GatewayPanel";
+import { pairingCodeRejected, pairingCodeRejectedMessage, parsePairingInput } from "./pairingInput";
 
 type Device = { id: string; name: string; createdAt: string };
 
@@ -19,12 +20,14 @@ export function PairingPanel({ endpoint, token, adding, onPaired }: { endpoint: 
     setBusy(true);
     setStatus("正在配对…");
     try {
-      const input = pairingText.trim();
-      const payload = input.startsWith("{") ? JSON.parse(input) as { endpoint?: string; code?: string } : { code: input };
+      const payload = parsePairingInput(pairingText);
+      if (!payload) throw new Error("请粘贴电脑上显示的配对信息");
+      // A bare code belongs to whichever computer made it; adding one must never send it to the current computer.
+      if (adding && !payload.endpoint) throw new Error("请粘贴电脑上生成的完整配对信息（含地址），只有配对码时不知道是哪台电脑");
       const target = normalizeEndpoint(payload.endpoint ?? endpoint);
       assertSecureEndpoint(target);
-      if (typeof payload.code !== "string" || !payload.code.trim()) throw new Error("请粘贴电脑上显示的配对信息");
-      const result = await apiPost<{ token: string }>(buildUrl(target, "/api/pairing/consume"), "", { code: payload.code, name: "手机" });
+      const result = await apiPost<{ token: string }>(buildUrl(target, "/api/pairing/consume"), "", { code: payload.code, name: "手机" })
+        .catch(error => { throw pairingCodeRejected(error) ? new Error(pairingCodeRejectedMessage) : error; });
       if (!result.token) throw new Error("配对响应缺少设备凭证");
       await onPaired(target, result.token);
       setPairingText("");

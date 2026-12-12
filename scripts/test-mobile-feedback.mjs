@@ -14,13 +14,14 @@ test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({ stdin: { contents: "export * from './apps/mobile/src/features/feedback/model'; export * from './apps/mobile/src/features/feedback/lastError'; export * from './apps/mobile/src/features/feedback/queue'; export * from './apps/mobile/src/features/intake/feedback'; export { shareText } from './apps/mobile/src/features/intake/plugin'; export { Capacitor } from '@capacitor/core';", resolveDir: process.cwd(), loader: 'ts' },
   bundle: true, platform: 'node', format: 'esm', outfile: path.join(dir,'model.mjs'), nodePaths: [path.resolve('apps/mobile/node_modules')], define: { 'import.meta.env': '{}' } });
 const model = await import(pathToFileURL(path.join(dir,'model.mjs')).href);
-const { collectFeedbackContext, parseFeedbackUserAgent, feedbackStatusText, redactFeedbackError, recordFeedbackError, lastFeedbackError, observeFeedbackErrors, createFeedbackSender, assertFeedbackQueueCapacity, validateFeedbackInput, openFeedback, chooseFeedbackTarget, feedbackIssueUrl, feedbackTargetErrorText } = model;
+const { collectFeedbackContext, parseFeedbackUserAgent, feedbackStatusText, redactFeedbackError, recordFeedbackError, lastFeedbackError, observeFeedbackErrors, createFeedbackSender, assertFeedbackQueueCapacity, validateFeedbackInput, requeueRejectedFeedback, feedbackRejectionText, feedbackRequeueLabel, openFeedback, chooseFeedbackTarget, feedbackIssueUrl, feedbackTargetErrorText } = model;
 const context = collectFeedbackContext({ version: '0.3.1', versionCode: 42, page: '会话', agentId: 'ccdesk', sessionId: 'synthetic-session', lastError: '请求超时' }, 'Android 16; TestPhone Build/TEST; wv)');
 const input = (extra = {}) => ({ clientId: randomUUID(), text: '返回后看不到会话', context, ...extra });
 function memoryQueue() {
   const entries = new Map();
   return { entries, async list(scope) { return [...entries.values()].filter(record => record.scope === scope).map(record => structuredClone(record)); },
     async add(record) { const list = await this.list(record.scope); assertFeedbackQueueCapacity(list, record); validateFeedbackInput(record.input); const key = JSON.stringify([record.scope,record.input.clientId]); if (!entries.has(key)) entries.set(key, structuredClone(record)); },
+    async put(record) { entries.set(JSON.stringify([record.scope,record.input.clientId]), structuredClone(record)); },
     async remove(scope,id) { entries.delete(JSON.stringify([scope,id])); } };
 }
 const queue = (storage, scope, payload) => storage.add({ scope, input: payload, createdAt: '2026-11-17T00:00:00.000Z' });
@@ -170,6 +171,49 @@ test('a queued entry the computer rejects stays saved but does not block a later
   const storage=memoryQueue(),bad=input(),good=input();await queue(storage,'scope-a',bad);await queue(storage,'scope-a',good);
   const sender=createFeedbackSender({scope:'scope-a',storage,active:()=>true,changed:()=>{},post:async value=>{if(value.clientId===bad.clientId)throw Object.assign(new Error('invalid image'),{status:422});return receipt(value);}});
   await assert.rejects(sender.flush(),/invalid image/);assert.deepEqual((await storage.list('scope-a')).map(entry=>entry.input.clientId),[bad.clientId]);
+});
+test('a rejected entry is marked once and never re-uploaded by later automatic flushes',async()=>{
+  const storage=memoryQueue(),bad=input({screenshot:{mimeType:'image/png',dataBase64:'AAAA'}}),good=input();await queue(storage,'scope-a',bad);await queue(storage,'scope-a',good);
+  const posted=[];let changed=0;
+  const sender=createFeedbackSender({scope:'scope-a',storage,active:()=>true,changed:()=>changed++,post:async value=>{posted.push(value.clientId);if(value.clientId===bad.clientId)throw Object.assign(new Error('HTTP 422'),{status:422,code:'feedback_invalid_image'});return receipt(value);}});
+  await assert.rejects(sender.flush(),/HTTP 422/);
+  const [left]=await storage.list('scope-a');
+  assert.equal(left.input.clientId,bad.clientId);assert.equal(left.rejected.status,422);assert.equal(left.rejected.code,'feedback_invalid_image');assert.ok(!Number.isNaN(Date.parse(left.rejected.at)));
+  assert.ok(changed>=2);
+  for(let i=0;i<3;i++)await sender.flush();
+  assert.deepEqual(posted.filter(id=>id===bad.clientId).length,1,'the refused entry is uploaded only once');
+  assert.equal(feedbackRejectionText(left),'附带的截图电脑不接受');assert.equal(feedbackRequeueLabel(left),'去掉截图后重发');
+});
+test('requeue drops the old screenshot (or a repo the computer no longer offers) and the entry is then delivered',async()=>{
+  const storage=memoryQueue(),shot=input({screenshot:{mimeType:'image/png',dataBase64:'AAAA'}}),repo=input({target:'gone-repo'});
+  await queue(storage,'scope-a',shot);await queue(storage,'scope-a',repo);
+  for(const [entry,code] of [[shot,'feedback_invalid_image'],[repo,'feedback_unknown_target']]){
+    const [record]=(await storage.list('scope-a')).filter(item=>item.input.clientId===entry.clientId);
+    await storage.put({...record,rejected:{status:code==='feedback_unknown_target'?400:422,code,at:'2026-12-12T00:00:00.000Z'}});
+  }
+  assert.equal(feedbackRequeueLabel((await storage.list('scope-a')).find(item=>item.input.clientId===repo.clientId)),'改为只存到电脑后重发');
+  assert.equal(await requeueRejectedFeedback(storage,'scope-a',shot.clientId),true);
+  assert.equal(await requeueRejectedFeedback(storage,'scope-a',repo.clientId),true);
+  assert.equal(await requeueRejectedFeedback(storage,'scope-a','not-there'),false);
+  const posted=[];
+  await createFeedbackSender({scope:'scope-a',storage,active:()=>true,changed:()=>{},post:async value=>{posted.push(value);return receipt(value);}}).flush();
+  assert.equal(posted.length,2);assert.ok(posted.every(value=>!('screenshot' in value)&&!('target' in value)));
+  assert.equal((await storage.list('scope-a')).length,0);
+});
+test('entries saved by older builds without a rejection field are still delivered automatically',async()=>{
+  const storage=memoryQueue(),legacy=input();await queue(storage,'scope-a',legacy);
+  const [record]=await storage.list('scope-a');assert.equal('rejected' in record,false);
+  let calls=0;await createFeedbackSender({scope:'scope-a',storage,active:()=>true,changed:()=>{},post:async value=>{calls++;return receipt(value);}}).flush();
+  assert.equal(calls,1);assert.equal((await storage.list('scope-a')).length,0);
+});
+test('my feedback lists a refused entry with its reason and both actions, apart from pending ones',async t=>{
+  const refused={scope:'scope-a',input:input({text:'旧版本带截图的反馈',screenshot:{mimeType:'image/png',dataBase64:'AAAA'}}),createdAt:'2026-11-17T00:00:00.000Z',rejected:{status:422,code:'feedback_invalid_image',at:'2026-12-12T00:00:00.000Z'}};
+  const calls=[];
+  const f=uiDriver('FeedbackSheet',{scope:'scope-a',endpoint:'synthetic',token:'synthetic',options:{},context,queued:[refused],revision:0,storageError:'',close(){},submit:async()=>{},
+    requeue:async id=>{calls.push(['requeue',id]);},discard:async id=>{calls.push(['discard',id]);}},{apiGet:async()=>({items:[]})});t.after(()=>f.stop());await f.settle();
+  const text=f.text();
+  assert.ok(text.includes('电脑拒收：附带的截图电脑不接受'));assert.ok(!text.includes('待发送（已保存在手机）'));
+  assert.ok(text.includes('去掉截图后重发'));assert.ok(text.includes('删除'));
 });
 test('my feedback renders pending entries and actual received/filed/fixed/dismissed status from GET',async t=>{
   const statuses=[{state:'received'},{state:'filed',issue:12},{state:'fixed',version:'0.3.2'},{state:'dismissed',reason:'已有相同反馈'}];

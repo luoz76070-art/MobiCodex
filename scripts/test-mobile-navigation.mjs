@@ -297,3 +297,16 @@ test('pending shares stay in their connection scope and are not handed to a diff
   await settings.props.manager.selectConnectionProfile('test'); await f.settle();
   assert.equal(find(f.render(), 'Workspace').props.intakeShare.id, 'scoped-share'); assert.deepEqual(f.cleared, []);
 });
+
+test('first pairing takes over the fresh-install placeholder; real and tokenless remote profiles are kept', () => {
+  const placeholder = { id: 'default', name: '本机 Relay', endpoint: 'http://127.0.0.1:8787', token: '', updatedAt: '2026-12-12T00:00:00.000Z' };
+  for (const forceNew of [false, true]) {
+    const paired = m.pairedProfile(placeholder, 'https://gateway.example/r/first', 'fixture-first', forceNew);
+    assert.equal(paired.id, 'default', `forceNew=${forceNew}`); assert.equal(paired.token, 'fixture-first');
+    assert.equal(paired.endpoint, 'https://gateway.example/r/first');
+  }
+  const remoteWithoutToken = { ...placeholder, id: 'remote', endpoint: 'https://gateway.example/r/a' };
+  assert.notEqual(m.pairedProfile(remoteWithoutToken, 'https://gateway.example/r/b', 'fixture-b', false).id, 'remote');
+  for (const named of [{ customName: 'Office' }, { computerName: 'Studio' }, { computerId: 'relay-a' }, { token: 'fixture-real' }])
+    assert.notEqual(m.pairedProfile({ ...placeholder, ...named }, 'https://gateway.example/r/b', 'fixture-b', false).id, 'default', JSON.stringify(named));
+});

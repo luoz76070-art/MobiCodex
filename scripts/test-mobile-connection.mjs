@@ -29,6 +29,7 @@ await build({ stdin: { contents: `
   } }], define: { 'import.meta.env': '{}' } });
 const { subscribeEvents, BACKGROUND_GRACE_MS, apiGet, apiPost, apiDelete, relayAuthorization, Capacitor, CapacitorHttp, deviceRevokedMessage } = await import(pathToFileURL(authorizationBundle).href);
 const { mergeLastTurn } = await moduleFrom('features/chat/lastTurn.ts');
+const { parsePairingInput, pairingCodeRejected, pairingCodeRejectedMessage } = await moduleFrom('features/connection/pairingInput.ts');
 const { saveThreadRuntimeCache, loadThreadRuntimeCache, readThreadMessageCacheForDiagnostics, defaultRuntime, turnProgressPatch, desktopSendControl, desktopRejectedSendPatch, desktopControlPatch, desktopControlOfflinePatch, desktopControlResponsePatch, desktopMessageReceived, desktopInterruptResponsePatch, desktopApprovalsPatch, approvalResponsePatch } = await moduleFrom('features/chat/runtime.ts');
 const { makeMessageDiagnostics } = await moduleFrom('features/chat/messageDiagnostics.ts');
 const { offlineAgent, agentDelivery, agentHistoryWindow, reconcileAgentDraft, verifyAgentSnapshot, loadAgentDrafts, saveAgentDrafts } = await moduleFrom('features/agents/runtime.ts');
@@ -1031,4 +1032,27 @@ test('pairing POST without a token sends no Authorization header and a 401 does 
     assert.equal(seen[0].has('authorization'), false);
     assert.equal(relayAuthorization('https://pairing.example', '').isRevoked(), false);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('pairing input: JSON inside chat text or a code fence, bare codes, and nothing usable', () => {
+  const info = { endpoint: 'https://gateway.example/r/second', code: 'Synthetic123Code', expiresAt: '2026-12-12T00:00:00.000Z' };
+  assert.deepEqual(parsePairingInput(JSON.stringify(info)), { code: info.code, endpoint: info.endpoint });
+  assert.deepEqual(parsePairingInput('粘贴下面这段：\n```json\n' + JSON.stringify(info) + '\n```\n5 分钟内有效'), { code: info.code, endpoint: info.endpoint });
+  assert.deepEqual(parsePairingInput('{"note": "x"} 然后 ' + JSON.stringify(info)), { code: info.code, endpoint: info.endpoint });
+  assert.deepEqual(parsePairingInput('  Synthetic123Code  '), { code: 'Synthetic123Code' });
+  assert.deepEqual(parsePairingInput('`Synthetic123Code`'), { code: 'Synthetic123Code' });
+  assert.deepEqual(parsePairingInput('{"code":"OnlyCode"}'), { code: 'OnlyCode' });
+  for (const text of ['', '   ', '配对码 是 这个', 'abc', '{"endpoint":"https://gateway.example/r/x"}', '{"code":""}', '[1,2]', 'https://gateway.example/r/x']) assert.equal(parsePairingInput(text), null, text);
+});
+
+test('pairing: rejected codes get their own wording; other failures keep theirs', () => {
+  for (const status of [401, 403, 404, 410]) assert.equal(pairingCodeRejected({ status }), true, String(status));
+  for (const error of [{ status: 500 }, { status: 0 }, new Error('Failed to fetch'), null, undefined]) assert.equal(pairingCodeRejected(error), false);
+  assert.match(pairingCodeRejectedMessage, /配对码无效或已过期/);
+});
+
+test('adding a computer never sends a bare code to the current computer', async () => {
+  const panel = await fs.readFile(new URL('../apps/mobile/src/features/connection/PairingPanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /if \(adding && !payload\.endpoint\) throw new Error/);
+  assert.ok(panel.indexOf('if (adding && !payload.endpoint)') < panel.indexOf('/api/pairing/consume'), 'the check runs before any request');
 });
