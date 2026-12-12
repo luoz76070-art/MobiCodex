@@ -178,23 +178,27 @@ test('native open listener delivers retained cold events once, uses the latest c
   const ports = {
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(setup, deps) { const index = cursor++, old = slots[index]; if (!old || deps.some((v, i) => v !== old.deps[i])) setups.push(() => { old?.cleanup?.(); slots[index] = { deps, cleanup: setup() }; }); },
-    attentionAvailable: () => true, parseAttentionKey: m.parseAttentionKey, gatewayAttentionKey: m.gatewayAttentionKey, loadNotifySettings: () => settings,
+    attentionAvailable: () => true, attentionTargets: m.attentionTargets, parseAttentionKey: m.parseAttentionKey, gatewayAttentionKey: m.gatewayAttentionKey, loadNotifySettings: () => settings,
     changedEvent: 'settings', window: events, document: Object.assign(new EventTarget(), { visibilityState: 'hidden' }),
     Attention: { configure: async value => { configurations.push(value); },
       addListener(name, callback) {
-        assert.equal(name, 'open'); registrations++; listener = callback;
-        callback({ key: 'agent:ccdesk:cold', title: '冷启动提醒' });
+        if (name === 'open') return Promise.resolve({ remove: async () => { removed++; } });
+        assert.equal(name, 'attentionOpen'); registrations++; listener = callback;
+        callback({ key: 'agent:ccdesk:cold', title: '冷启动提醒', profileId: 'b' });
         return new Promise(resolve => { release = resolve; });
       },
     },
   };
   const hook = new Function(...Object.keys(ports), js + '; return useAttention;')(...Object.values(ports));
-  const receive = name => target => calls.push([name, target.sessionId ?? target.kind]);
-  hook('first', '', receive('first')); for (const setup of setups.splice(0)) setup();
-  cursor = 0; hook('second', '', receive('second')); for (const setup of setups.splice(0)) setup();
+  const receive = name => (target, profileId) => calls.push([name, target.sessionId ?? target.kind, profileId]);
+  const profiles = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, name: id, computerName: `Studio ${id}`, endpoint: `https://gateway.example/r/${id}/`, token: id === 'a' ? '' : `fixture-${id}` }));
+  hook('first', '', receive('first'), profiles, 'b'); for (const setup of setups.splice(0)) setup();
+  cursor = 0; hook('second', '', receive('second'), profiles, 'f'); for (const setup of setups.splice(0)) setup();
+  assert.equal(configurations.at(-1).activeProfileId, 'f');
+  assert.deepEqual(configurations.at(-1).targets, ['f', 'b', 'c', 'd'].map(id => ({ profileId: id, name: `Studio ${id}`, endpoint: `https://gateway.example/r/${id}`, token: `fixture-${id}` })));
   listener({ key: 'agent:ccdesk:warm' });
-  assert.equal(registrations, 1); assert.deepEqual(calls, [['first', 'cold'], ['second', 'warm']]);
-  listener({ key: m.gatewayAttentionKey }); assert.deepEqual(calls.at(-1), ['second', 'connection']);
+  assert.equal(registrations, 1); assert.deepEqual(calls, [['first', 'cold', 'b'], ['second', 'warm', undefined]]);
+  listener({ key: m.gatewayAttentionKey, profileId: 'b' }); assert.deepEqual(calls.at(-1), ['second', 'connection', 'b']);
   assert.equal(configurations.at(-1).offline, true);
   settings = { ...settings, offline: false }; events.dispatchEvent(new Event('settings'));
   assert.equal(configurations.at(-1).offline, false, 'switch changes reach the running native service');
@@ -202,5 +206,5 @@ test('native open listener delivers retained cold events once, uses the latest c
   for (const slot of slots) slot?.cleanup?.();
   listener({ key: 'agent:ccdesk:late' }); release({ remove: async () => { removed++; } });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(removed, 1); assert.equal(calls.length, 3);
+  assert.equal(removed, 2); assert.equal(calls.length, 3);
 });

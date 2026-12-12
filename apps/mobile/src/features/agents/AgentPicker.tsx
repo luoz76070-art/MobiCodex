@@ -13,7 +13,8 @@ import { deviceRevokedMessage } from "../connection/authorization";
 import { loadWorkspaceCache } from "../threads/cache";
 import type { AgentSession } from "./types";
 
-export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onOpenSettings }: {
+export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onOpenSettings, computerSwitcher }: {
+  computerSwitcher: React.ReactNode;
   endpoint: string; token: string; scope: string; onSelect: (agentId: string) => void; onOpenItems: () => void; onOpenSettings: () => void;
 }) {
   const [agents, setAgents] = useState<Agent[]>([codexAgent]);
@@ -52,6 +53,7 @@ export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onO
   }
   return <main className="agent-workspace">
     <WorkspaceHeader agentId="" title="选择 Agent" subtitle="同一连接，分别管理会话" leading="none" leadingLabel="" onLeading={() => {}} onOpenItems={onOpenItems} onOpenSettings={onOpenSettings} />
+    {computerSwitcher}
     {(revoked || error) && <SystemNotice error>{revoked ? deviceRevokedMessage : error}</SystemNotice>}
     <PullToRefresh className="agent-session-list" onRefresh={loadAgents}>
       {agents.map(agent => <AgentPickRow key={agent.id} id={agent.id} label={agent.label} summary={summaries[agent.id]} recentOnly={agent.id === "deepseek"} onOpen={() => onSelect(agent.id)}

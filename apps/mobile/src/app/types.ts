@@ -243,6 +243,9 @@ export type LoadThreadsOptions = {
 
 export type ConnectionProfile = {
   cacheNamespace?: string;
+  computerName?: string;
+  computerId?: string;
+  customName?: string;
   id: string;
   name: string;
   endpoint: string;

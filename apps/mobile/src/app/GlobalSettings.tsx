@@ -13,8 +13,9 @@ import { hapticsEnabled, setHapticsEnabled } from "../shared/haptics";
 import { useNotifySettings } from "../features/notify/attention";
 import { productOpenUpdates } from "../features/product/host";
 import { cachedSystemPalette, chatFontScales, loadProductDisplay, loadThemeMode, saveProductDisplay, saveThemeMode, type ProductDisplay } from "../features/product/standalone";
-import { loadConnectionProfiles, saveConnectionSettings, profileNameFromEndpoint, upsertConnectionProfile, saveConnectionProfiles } from "../features/connection/profiles";
-import { assertSecureEndpoint, toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint } from "../features/connection/http";
+import { profileDisplayName, saveConnectionSettings } from "../features/connection/profiles";
+import type { ConnectionProfiles } from "../features/connection/useConnectionProfiles";
+import { toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint } from "../features/connection/http";
 import { makeDiagnosticText, openHealthUrl } from "../features/connection/diagnostics";
 import { shortPath } from "../features/threads/model";
 import { writeClipboard } from "../shared/clipboard";
@@ -30,10 +31,11 @@ export type CodexSettingsTools = {
   refreshThreads: () => void;
 };
 
-export function GlobalSettings({ connection, settingsOpen, onClose, onApply, preferences, codex }: {
-  connection: ConnectionProfile; settingsOpen: boolean; onClose: () => void;
-  onApply: (profile: ConnectionProfile) => void; preferences: CodexPreferences; codex: CodexSettingsTools | null;
+export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose, preferences, codex }: {
+  manager: ConnectionProfiles; addingComputer: boolean; settingsOpen: boolean; onClose: () => void;
+  preferences: CodexPreferences; codex: CodexSettingsTools | null;
 }) {
+  const connection = manager.active;
   const endpoint = normalizeEndpoint(connection.endpoint), token = connection.token;
   const { splitMode, setSplitMode, approvalPolicy, setApprovalPolicy, sandboxMode, setSandboxMode } = preferences;
   const codexRef = useRef(codex);
@@ -41,8 +43,7 @@ export function GlobalSettings({ connection, settingsOpen, onClose, onApply, pre
   const abortRef = useRef(new AbortController());
   useEffect(() => { const controller = new AbortController(); abortRef.current = controller; return () => controller.abort(); }, []);
   const apiGet = <T,>(url: string, auth?: string) => requestGet<T>(url, auth, abortRef.current.signal);
-  const [connectionProfiles, setConnectionProfiles] = useState<ConnectionProfile[]>(loadConnectionProfiles);
-  const [activeProfileId, setActiveProfileId] = useState(connection.id);
+  const [rename, setRename] = useState<string | null>(null);
   const [draftEndpoint, setDraftEndpoint] = useState(endpoint);
   const [draftToken, setDraftToken] = useState(token);
   const [theme, setTheme] = useState<ThemeMode>(loadThemeMode);
@@ -83,82 +84,15 @@ export function GlobalSettings({ connection, settingsOpen, onClose, onApply, pre
     }
   }
 
-  async function persistProfiles(profiles: ConnectionProfile[], activeId: string) {
+  async function changeProfile(action: Promise<ConnectionProfile>, message?: string) {
     try {
-      assertSecureEndpoint(profiles.find(profile => profile.id === activeId)!.endpoint);
-      await saveConnectionProfiles(profiles, activeId);
-      return !abortRef.current.signal.aborted;
-    } catch (error) { setStatus(toFriendlyFetchError(error)); return false; }
+      const profile = await action;
+      setStatus(message ?? "已切换到 " + profileDisplayName(profile));
+    } catch (error) { setStatus(toFriendlyFetchError(error)); }
   }
 
-  async function applyPairedConnection(pairedEndpoint: string, pairedToken: string) {
-    const profile: ConnectionProfile = { id: activeProfileId, name: profileNameFromEndpoint(pairedEndpoint), endpoint: pairedEndpoint, token: pairedToken, cacheNamespace: crypto.randomUUID(), updatedAt: new Date().toISOString() };
-    const next = upsertConnectionProfile(connectionProfiles, profile);
-    if (!await persistProfiles(next, profile.id)) throw new Error("设备凭证保存失败，请重新生成配对信息");
-    saveConnectionSettings(pairedEndpoint, pairedToken);
-    onApply(profile);
-  }
-
-  async function saveCurrentProfile() {
-    const normalizedEndpoint = normalizeEndpoint(draftEndpoint);
-    const now = new Date().toISOString();
-    const nextProfile: ConnectionProfile = {
-      id: activeProfileId || `profile-${Date.now()}`,
-      name: profileNameFromEndpoint(normalizedEndpoint),
-      endpoint: normalizedEndpoint,
-      token: draftToken,
-      cacheNamespace: endpoint === normalizedEndpoint && token === draftToken ? connection.cacheNamespace ?? connection.updatedAt : crypto.randomUUID(),
-      updatedAt: now,
-    };
-    const next = upsertConnectionProfile(connectionProfiles, nextProfile);
-    if (!await persistProfiles(next, nextProfile.id)) return;
-    setConnectionProfiles(next);
-    setActiveProfileId(nextProfile.id);
-    saveConnectionSettings(normalizedEndpoint, draftToken);
-    onApply(nextProfile);
-    setStatus("连接档案已保存");
-  }
-
-  async function addConnectionProfile() {
-    const id = `profile-${Date.now()}`;
-    const nextProfile: ConnectionProfile = {
-      id,
-      name: "新连接",
-      endpoint: "http://127.0.0.1:8787",
-      token: "",
-      updatedAt: new Date().toISOString(),
-    };
-    const next = upsertConnectionProfile(connectionProfiles, nextProfile);
-    if (!await persistProfiles(next, id)) return;
-    setConnectionProfiles(next);
-    setActiveProfileId(id);
-    onApply(nextProfile);
-    setStatus("已新建连接档案");
-  }
-
-  async function selectConnectionProfile(profileId: string) {
-    const profile = connectionProfiles.find((item) => item.id === profileId);
-    if (!profile) return;
-    if (!await persistProfiles(connectionProfiles, profile.id)) return;
-    setActiveProfileId(profile.id);
-    onApply(profile);
-    saveConnectionSettings(profile.endpoint, profile.token);
-    setStatus(`已切换到 ${profile.name}`);
-  }
-
-  async function deleteConnectionProfile() {
-    if (connectionProfiles.length <= 1) {
-      setStatus("至少保留一个连接档案");
-      return;
-    }
-    const next = connectionProfiles.filter((profile) => profile.id !== activeProfileId);
-    const fallback = next[0];
-    if (!await persistProfiles(next, fallback.id)) return;
-    setConnectionProfiles(next);
-    setActiveProfileId(fallback.id);
-    onApply(fallback);
-    saveConnectionSettings(fallback.endpoint, fallback.token);
-    setStatus("连接档案已删除");
+  function saveCurrentProfile() {
+    return changeProfile(manager.saveCurrentProfile(draftEndpoint, draftToken), "连接档案已保存");
   }
 
   async function testConnection() {
@@ -264,8 +198,9 @@ export function GlobalSettings({ connection, settingsOpen, onClose, onApply, pre
           </button>
         </div>
 
-        <ConnectionCard endpoint={endpoint} token={token} connectionState={connectionState} open={settingsOpen} />
-        <PairingPanel endpoint={endpoint} token={token} onPaired={applyPairedConnection} />
+        <ConnectionCard endpoint={endpoint} token={token} name={profileDisplayName(connection)} onCheck={data => manager.recordComputer(connection, data)} connectionState={connectionState} open={settingsOpen} />
+        <PairingPanel endpoint={endpoint} token={token} adding={settingsOpen && addingComputer}
+          onPaired={async (address, credential) => { await manager.applyPairedConnection(address, credential, addingComputer); }} />
         {settingsOpen && <section className="settings-section"><VoiceSettings endpoint={endpoint} token={token} /></section>}
         {settingsOpen && <QuickCommandSettings />}
         <section className="settings-section"><details className="settings-disclosure advanced-settings"><DisclosureSummary>高级</DisclosureSummary>
@@ -275,21 +210,30 @@ export function GlobalSettings({ connection, settingsOpen, onClose, onApply, pre
           <div className="profile-row">
             <label className="input-field">
               <Server size={16} />
-              <select value={activeProfileId} onChange={(event) => selectConnectionProfile(event.target.value)} aria-label="连接档案">
-                {connectionProfiles.map((profile) => (
+              <select value={connection.id} onChange={event => void changeProfile(manager.selectConnectionProfile(event.target.value))} aria-label="连接档案">
+                {manager.profiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name}
+                    {profileDisplayName(profile)}
                   </option>
                 ))}
               </select>
             </label>
-            <button className="icon-button" onClick={addConnectionProfile} aria-label="新增连接档案">
+            <button type="button" className="text-action" onClick={() => setRename(connection.customName ?? "")}>改名</button>
+            <button className="icon-button" onClick={() => void changeProfile(manager.addConnectionProfile(), "已新建连接档案")} aria-label="新增连接档案">
               <Sparkles size={17} />
             </button>
-            <button className="icon-button" onClick={deleteConnectionProfile} aria-label="删除连接档案">
+            <button className="icon-button" onClick={() => void changeProfile(manager.deleteConnectionProfile(), "连接档案已删除")} aria-label="删除连接档案">
               <X size={17} />
             </button>
           </div>
+          {rename !== null && <form className="profile-rename" onSubmit={event => {
+            event.preventDefault();
+            void changeProfile(manager.renameConnectionProfile(rename), "电脑名称已保存"); setRename(null);
+          }}>
+            <label className="input-field"><input autoFocus aria-label="电脑名称" placeholder="留空恢复默认名称" value={rename} onChange={event => setRename(event.target.value)} /></label>
+            <button type="submit" className="text-action">保存</button>
+            <button type="button" className="text-action" onClick={() => setRename(null)}>取消</button>
+          </form>}
           <div className="field-row">
             <label className="input-field">
               <Server size={16} />

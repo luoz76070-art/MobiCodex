@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiGet, buildUrl } from "../connection/http";
+import { apiGet, buildUrl, normalizeEndpoint } from "../connection/http";
+import { profileDisplayName } from "../connection/profiles";
+import type { ConnectionProfile } from "../../app/types";
 
 /** F1: system notifications for work the phone sent to the computer (finished / needs approval). */
 export type NotifySettings = { finished: boolean; approvals: boolean; offline: boolean };
@@ -10,8 +12,13 @@ export type NotifyPermission = "granted" | "denied" | "prompt";
 type NativeState = { permission: NotifyPermission; running: boolean; banner?: boolean; vibrate?: boolean };
 /** Settings hint for finished-task notifications: "off" when the system turned pop-up or vibration off, "check" otherwise. */
 export type FinishedAlertHint = "off" | "check" | null;
+type AttentionOpen = { key: string; title?: string | null; profileId?: string };
 type AttentionNative = {
-  configure(options: { endpoint: string; token: string } & NotifySettings): Promise<NativeState>;
+  configure(options: {
+    endpoint: string; token: string;
+    targets?: Array<{ profileId: string; name: string; endpoint: string; token: string }>;
+    activeProfileId?: string;
+  } & NotifySettings): Promise<NativeState>;
   start(): Promise<NativeState & { started: boolean }>;
   stop(): Promise<void>;
   setViewing(options: { key: string | null }): Promise<void>;
@@ -19,7 +26,7 @@ type AttentionNative = {
   requestPermission(): Promise<NativeState>;
   openSettings(): Promise<void>;
   openChannelSettings(): Promise<void>;
-  addListener(event: "open", listener: (value: { key: string; title?: string | null }) => void): Promise<PluginListenerHandle>;
+  addListener(event: "open" | "attentionOpen", listener: (value: AttentionOpen) => void): Promise<PluginListenerHandle>;
 };
 type AttentionItem = { key: string; running: boolean; requests: unknown[] };
 
@@ -75,37 +82,58 @@ export async function attentionAfterSend() {
  * Outer app: keep the native service configured for the current connection, restart it on resume
  * when the computer still has work for this phone, and open the thread a notification was tapped for.
  */
-export function useAttention(endpoint: string, token: string, open: (target: AttentionTarget) => void) {
+export function attentionTargets(profiles: ConnectionProfile[], activeProfileId: string) {
+  const available = profiles.filter(p => p.token.trim());
+  const active = available.find(p => p.id === activeProfileId);
+  const ordered = active ? [active, ...available.filter(p => p !== active)] : available;
+  return ordered.slice(0, 4).map(profile => ({ profileId: profile.id, name: profileDisplayName(profile),
+    endpoint: normalizeEndpoint(profile.endpoint), token: profile.token }));
+}
+
+export function useAttention(endpoint: string, token: string, open: (target: AttentionTarget, profileId?: string) => void,
+  profiles: ConnectionProfile[], activeProfileId: string) {
   const latestOpen = useRef(open); latestOpen.current = open;
   useEffect(() => {
     if (!attentionAvailable()) return;
     let cancelled = false;
-    const configure = () => { void Attention.configure({ endpoint, token, ...loadNotifySettings() }).catch(() => undefined); };
+    const targets = attentionTargets(profiles, activeProfileId);
+    const configure = () => { void Attention.configure({ endpoint, token, targets, activeProfileId, ...loadNotifySettings() }).catch(() => undefined); };
     const resume = async () => {
-      if (document.visibilityState !== "visible" || !endpoint || !token) return;
-      try {
-        const { items } = await apiGet<{ items: AttentionItem[] }>(buildUrl(endpoint, "/api/attention"), token);
-        const settings = loadNotifySettings();
-        if (!cancelled && (settings.finished || settings.approvals || settings.offline) && items.some(item => item.running || item.requests.length)) {
-          if ((await Attention.permission()).permission === "granted") await Attention.start();
-        }
-      } catch { /* Older gateways have no /api/attention; nothing to resume. */ }
+      if (document.visibilityState !== "visible") return;
+      let starting = false;
+      await Promise.all(targets.map(async target => {
+        try {
+          const { items } = await apiGet<{ items: AttentionItem[] }>(buildUrl(target.endpoint, "/api/attention"), target.token);
+          const settings = loadNotifySettings();
+          if (!starting && !cancelled && (settings.finished || settings.approvals || settings.offline) && items.some(item => item.running || item.requests.length)) {
+            starting = true;
+            if ((await Attention.permission()).permission === "granted" && !cancelled) await Attention.start();
+          }
+        } catch { /* Older gateways have no /api/attention; nothing to resume. */ }
+      }));
     };
     configure(); void resume();
     window.addEventListener(changedEvent, configure);
     document.addEventListener("visibilitychange", resume);
     return () => { cancelled = true; window.removeEventListener(changedEvent, configure); document.removeEventListener("visibilitychange", resume); };
-  }, [endpoint, token]);
+  }, [endpoint, token, profiles, activeProfileId]);
   useEffect(() => {
     if (!attentionAvailable()) return;
-    let handle: PluginListenerHandle | undefined, active = true;
-    Attention.addListener("open", value => {
+    const handles: PluginListenerHandle[] = [];
+    let active = true;
+    const receive = (value: AttentionOpen) => {
       if (!active) return;
-      if (value.key === gatewayAttentionKey) { latestOpen.current({ kind: "connection" }); return; }
+      if (value.key === gatewayAttentionKey) { latestOpen.current({ kind: "connection" }, value.profileId); return; }
       const target = parseAttentionKey(value.key);
-      if (active && target) latestOpen.current({ ...target, title: value.title || "" });
-    }).then(value => { if (active) handle = value; else void value.remove(); }).catch(() => undefined);
-    return () => { active = false; void handle?.remove(); };
+      if (target) latestOpen.current({ ...target, title: value.title || "" }, value.profileId);
+    };
+    // Older APKs publish the same intent as "open".
+    for (const event of ["attentionOpen", "open"] as const) {
+      Attention.addListener(event, receive).then(handle => {
+        if (active) handles.push(handle); else void handle.remove();
+      }).catch(() => undefined);
+    }
+    return () => { active = false; for (const handle of handles) void handle.remove(); };
   }, []);
 }
 

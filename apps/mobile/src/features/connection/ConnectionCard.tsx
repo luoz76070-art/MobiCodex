@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { apiGet, buildUrl } from "./http";
-import { connectionCardState, connectionCardTitles, friendlyComputerName } from "./connectionStatus";
+import { connectionCardState, connectionCardTitles } from "./connectionStatus";
+import type { ConnectionCheck } from "./useConnectionProfiles";
 import { keepAwakeLabel } from "./keepAwakeStatus";
 
 /** U12: the first thing in settings — is this phone connected, to which computer, how fast. */
-export function ConnectionCard({ endpoint, token, connectionState, open }: { endpoint: string; token: string; connectionState: string; open: boolean }) {
+export function ConnectionCard({ endpoint, token, name, onCheck, connectionState, open }: {
+  endpoint: string; token: string; name: string; onCheck: (data: ConnectionCheck) => void; connectionState: string; open: boolean;
+}) {
   const [latency, setLatency] = useState<number | null>(null), [checking, setChecking] = useState(false), [failed, setFailed] = useState(false);
   const run = useRef(0);
   const request = useRef<AbortController | null>(null);
@@ -16,8 +19,8 @@ export function ConnectionCard({ endpoint, token, connectionState, open }: { end
     const current = ++run.current; setChecking(true);
     const started = performance.now();
     try {
-      await apiGet(buildUrl(endpoint, "/api/connection"), token, controller.signal);
-      if (current === run.current) { setLatency(Math.round(performance.now() - started)); setFailed(false); }
+      const data = await apiGet<ConnectionCheck>(buildUrl(endpoint, "/api/connection"), token, controller.signal);
+      if (current === run.current) { setLatency(Math.round(performance.now() - started)); setFailed(false); onCheck(data); }
       try {
         const diagnostics = await apiGet<{ keepAwake?: unknown }>(buildUrl(endpoint, "/api/diagnostics"), token, controller.signal);
         if (current === run.current) setAwake(diagnostics.keepAwake ?? null);
@@ -29,7 +32,7 @@ export function ConnectionCard({ endpoint, token, connectionState, open }: { end
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { setAwake(null); if (open) void measure(); return () => { run.current++; request.current?.abort(); }; }, [open, endpoint, token]);
   const state = connectionCardState({ endpoint, token, checking, failed, latency, connectionState });
-  const parts = [friendlyComputerName(endpoint), state === "ok" && latency !== null ? `延迟 ${latency} ms` : ""].filter(Boolean);
+  const parts = [name, state === "ok" && latency !== null ? `延迟 ${latency} ms` : ""].filter(Boolean);
   const detail = parts.join(" · ");
   return <section className={`settings-section connection-card ${state}`} aria-label="连接状态">
     <span className="connection-card-dot" aria-hidden="true" />
