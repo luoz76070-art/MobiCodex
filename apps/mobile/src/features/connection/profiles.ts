@@ -7,6 +7,24 @@ const vault = registerPlugin<{ load(): Promise<{ value: string }>; save(options:
 let credentials: Record<string, string> = {};
 let writes: Promise<void> = Promise.resolve();
 
+export function profileDisplayName(profile: ConnectionProfile) {
+  return profile.customName ?? profile.computerName ?? profile.name;
+}
+
+export function profileScope(profile: ConnectionProfile) {
+  return `${profile.id}:${profile.cacheNamespace ?? profile.updatedAt}:${normalizeEndpoint(profile.endpoint)}`;
+}
+
+export function pairedProfile(current: ConnectionProfile, endpoint: string, token: string, forceNew: boolean): ConnectionProfile {
+  const normalized = normalizeEndpoint(endpoint);
+  const create = forceNew || normalized !== normalizeEndpoint(current.endpoint);
+  return {
+    ...(create ? { id: crypto.randomUUID() } : current),
+    name: profileNameFromEndpoint(normalized), endpoint: normalized, token,
+    cacheNamespace: crypto.randomUUID(), updatedAt: new Date().toISOString(),
+  };
+}
+
 export async function initializeCredentials() {
   if (!native) return;
   const loaded = JSON.parse((await vault.load()).value) as Record<string, unknown>;

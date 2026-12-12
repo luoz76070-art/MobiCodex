@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-picker-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -16,6 +17,39 @@ await build({
 const m = createRequire(import.meta.url)(path.join(dir, 'picker.cjs'));
 const source = await fs.readFile('apps/mobile/src/features/agents/AgentPicker.tsx', 'utf8');
 const now = Date.parse('2026-11-14T12:00:00+08:00');
+
+test('computer sheet lists immediately, checks each credential independently and ignores late responses after 3 seconds', async () => {
+  const input = await fs.readFile('apps/mobile/src/features/connection/ComputerSwitcher.tsx', 'utf8');
+  const ast = ts.createSourceFile('ComputerSwitcher.tsx', input, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const body = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'ComputerSheet').getText(ast);
+  const js = ts.transpileModule(body, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const requests = [], timers = new Set(), slots = [], recorded = [];
+  let cursor = 0, cleanup;
+  const ports = {
+    React: m, X: 'i', Check: 'i', Plus: 'i', profileDisplayName: p => p.name,
+    useState(value) {
+      const index = cursor++; slots[index] ??= value;
+      return [slots[index], update => { slots[index] = typeof update === 'function' ? update(slots[index]) : update; }];
+    },
+    useEffect(setup) { cleanup ??= setup(); },
+    window: { setTimeout(fn, ms) { assert.equal(ms, 3000); timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); } },
+    buildUrl: (endpoint, path) => endpoint + path,
+    apiGet: (url, token, signal) => new Promise(resolve => requests.push({ url, token, signal, resolve })),
+  };
+  const sheet = new Function(...Object.keys(ports), js + '; return ComputerSheet;')(...Object.values(ports));
+  const profiles = ['a', 'b'].map(id => ({ id, name: `Studio ${id}`, endpoint: `https://gateway.example/r/${id}`, token: `fixture-${id}` }));
+  const manager = { profiles, active: profiles[0], recordComputer: profile => recorded.push(profile.id) };
+  const render = () => { cursor = 0; return m.renderToStaticMarkup(sheet({ manager })); };
+  assert.match(render(), /Studio a.*检测中.*Studio b.*检测中.*添加电脑/);
+  assert.deepEqual(requests.map(r => [r.url, r.token]), profiles.map(p => [p.endpoint + '/api/connection', p.token]));
+  const result = { ok: true, authenticated: true };
+  requests[1].resolve(result); await new Promise(resolve => setImmediate(resolve));
+  assert.match(render(), /Studio a.*检测中.*Studio b.*在线/);
+  for (const expire of timers) expire();
+  assert.ok(requests[0].signal.aborted); requests[0].resolve(result); await new Promise(resolve => setImmediate(resolve));
+  assert.match(render(), /Studio a.*离线.*Studio b.*在线/); assert.deepEqual(recorded, ['b']);
+  cleanup(); assert.ok(requests[1].signal.aborted);
+});
 
 test('summary keeps the latest valid activity and whether more sessions exist', () => {
   const summary = m.summarizeSessions([{ updatedAt: '2026-11-14T03:00:00Z' }, { updatedAt: 'nonsense' }, { updatedAt: '2026-11-14T03:55:00Z' }], true);

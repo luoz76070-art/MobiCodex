@@ -19,7 +19,7 @@ const js = ts.transpileModule(body, { compilerOptions: { jsx: ts.JsxEmit.React, 
 const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve)); };
 function card(read) {
   const slots = [], effects = [], requests = []; let cursor = 0;
-  const props = { endpoint: 'synthetic', token: 'synthetic', connectionState: 'ok', open: true };
+  const props = { endpoint: 'synthetic', token: 'synthetic', name: 'Studio', onCheck() {}, connectionState: 'ok', open: true };
   const hooks = {
     ...model, keepAwakeLabel, React: { createElement: (type, props, ...children) => ({ type, props, children }) },
     useRef(value) { return slots[cursor++] ??= { current: value }; },

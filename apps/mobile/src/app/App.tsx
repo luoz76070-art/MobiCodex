@@ -31,7 +31,7 @@ import { loadReadingPositions, saveReadingPositions } from "../features/chat/rea
 import { loadWorkspaceCache, saveWorkspaceCache } from "../features/threads/cache";
 import React, { useState, useRef, useMemo, useEffect, useCallback } from "react";
 import { type ConnectionProfile, type SplitMode, type ApprovalPolicy, type SandboxMode, type ThreadSummary, type ThreadRuntime, type RelayStatus, type LoadThreadsOptions, type DesktopActiveResponse, type CodexMessage, type LiveTurnSnapshot, type SendRoute, type PendingAttachment, type DesktopControlResponse, type UploadResponse, type DesktopStreamSnapshot, type LiveApproval, type LiveApprovalDecision, type UserInputRequest } from "./types";
-import { defaultProfileId, defaultSplitMode, defaultApprovalPolicy, defaultSandboxMode, defaultSidePaneSize, defaultTopPaneSize, newThreadId, appVersionCode, desktopPollActiveMs, desktopPollIdleMs, liveSnapshotThrottleMs, livePollFallbackMs, statusKeepaliveMs } from "./config";
+import { defaultSplitMode, defaultApprovalPolicy, defaultSandboxMode, defaultSidePaneSize, defaultTopPaneSize, newThreadId, appVersionCode, desktopPollActiveMs, desktopPollIdleMs, liveSnapshotThrottleMs, livePollFallbackMs, statusKeepaliveMs } from "./config";
 import { loadThreadRuntimeCache, readThreadMessageCacheForDiagnostics, defaultRuntime, getRuntime, saveThreadRuntimeCache, turnProgressPatch, desktopSendControl, desktopRejectedSendPatch, desktopControlOfflinePatch, desktopControlResponsePatch, desktopMessageReceived, desktopInterruptResponsePatch, approvalResponsePatch, threadCacheSaveNotice, type ThreadCacheSaveResult } from "../features/chat/runtime";
 import { makeMessageDiagnostics, readDiagnosticDom } from "../features/chat/messageDiagnostics";
 import { readDiagnosticEnvironment, makeDiagnosticsExport, saveDiagnosticFile } from "../features/chat/diagnosticExport";
@@ -42,7 +42,9 @@ import { messagesForRender, capMessages, mergeMessages, mergeMessagesById, turnS
 import { groupThreadsByProject, projectGroupLabel, mergeThreads, isDesktopSource, firstLine, sourceClass, sourceLabel, retainCodexThread, sessionInRange, sessionListRefreshMs, type SessionRange, type SourceFilter } from "../features/threads/model";
 import { ProjectGroups } from "../features/threads/ProjectGroups";
 import { SessionRangeControl } from "../features/threads/SessionRangeControl";
-import { loadConnectionProfiles, saveConnectionSettings } from "../features/connection/profiles";
+import { profileDisplayName, profileScope, saveConnectionSettings } from "../features/connection/profiles";
+import { ComputerSwitcher } from "../features/connection/ComputerSwitcher";
+import { useConnectionProfiles, type ConnectionCheck } from "../features/connection/useConnectionProfiles";
 import { loadThreadList, loadActiveTurns, threadFromLiveTurn, readThread } from "../features/connection/queries";
 import { toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint, apiPost as requestPost } from "../features/connection/http";
 import { Capacitor } from "@capacitor/core";
@@ -83,11 +85,11 @@ type CaptureInitialDraft = NonNullable<React.ComponentProps<typeof CapturePanel>
 const resumedLaunch = continuesLaunch();
 
 export function App() {
-  const [connection, setConnection] = useState<ConnectionProfile>(() => {
-    const profiles = loadConnectionProfiles();
-    return profiles.find((profile) => profile.id === defaultProfileId) ?? profiles[0];
-  });
-  const scope = `${connection.id}:${connection.cacheNamespace ?? connection.updatedAt}:${normalizeEndpoint(connection.endpoint)}`;
+  const [addingComputer, setAddingComputer] = useState(false);
+  const onApply = useCallback(() => setAddingComputer(false), []);
+  const manager = useConnectionProfiles(onApply);
+  const connection = manager.active;
+  const scope = profileScope(connection);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [splitMode, setSplitMode] = useState<SplitMode>(defaultSplitMode);
   const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicy>(defaultApprovalPolicy);
@@ -155,8 +157,8 @@ export function App() {
     return true;
   }, [scope]);
   useEffect(() => saveNavigation(scope, navigation), [scope, navigation]);
-  const enqueue = useCallback((value: SessionEntryRequest) => {
-    const entry = { ...value, id: ++entrySequence.current, scope };
+  const enqueue = useCallback((value: SessionEntryRequest, destination = scope) => {
+    const entry = { ...value, id: ++entrySequence.current, scope: destination };
     setEntries(current => [...current, entry]);
   }, [scope]);
   const pendingEntry = entries.find(entry => entry.scope === scope);
@@ -196,7 +198,11 @@ export function App() {
     void openSessionTarget(pendingEntry, controller.signal);
     return () => controller.abort();
   }, [pendingEntry, openSessionTarget, entryRetry]);
-  const openComputerSettings = useCallback(() => setSettingsOpen(true), []);
+  const openComputerSettings = useCallback(() => { setAddingComputer(false); setSettingsOpen(true); }, []);
+  async function switchComputer(id: string) {
+    const profile = await manager.selectConnectionProfile(id);
+    setNavigationState({ scope: profileScope(profile), value: agentPicker() });
+  }
   useEffect(() => {
     const back = (event: Event) => {
       if (event.defaultPrevented) return;
@@ -209,11 +215,17 @@ export function App() {
     window.addEventListener("product-back", back, { capture: true });
     return () => window.removeEventListener("product-back", back, { capture: true });
   }, [backLayers, navigate]);
-  const openFromNotification = useCallback((target: AttentionTarget) => {
-    if ("kind" in target) { openComputerSettings(); return; }
-    enqueue({ kind: "notification", target: { ...target, cwd: "" } });
-  }, [enqueue, openComputerSettings]);
-  useAttention(normalizeEndpoint(connection.endpoint), connection.token, openFromNotification);
+  async function openFromNotification(target: AttentionTarget, profileId?: string) {
+    try {
+      const destination = profileId !== undefined && profileId !== connection.id
+        ? await manager.selectConnectionProfile(profileId) : connection;
+      if ("kind" in target) { openComputerSettings(); return; }
+      enqueue({ kind: "notification", target: { ...target, cwd: "" } }, profileScope(destination));
+    } catch {
+      setEntryNotice({ scope, id: -1, text: "无法切换到通知对应的电脑，请检查连接档案和当前草稿。" });
+    }
+  }
+  useAttention(normalizeEndpoint(connection.endpoint), connection.token, openFromNotification, manager.profiles, connection.id);
   useIntake({
     onShare: payload => {
       if (seenShares.current.has(payload.id)) return;
@@ -242,12 +254,13 @@ export function App() {
     <BackLayer open={itemsOpen} close={() => setItemsOpen(false)} priority={205}><WorkItemsPage open={itemsOpen} onClose={() => setItemsOpen(false)} onNew={() => { setOpenItemUid(null); setCaptureOpen(true); }} onOpenItem={uid => { setOpenItemUid(uid); setCaptureOpen(true); }} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} /></BackLayer>
     <BackLayer open={captureOpen} close={() => { setCaptureOpen(false); setInitialDraft(undefined); }} priority={210}><CapturePanel initialDraft={initialDraft} itemUid={openItemUid} onOpenTarget={openHandoffTarget} open={captureOpen} onClose={() => { setCaptureOpen(false); setInitialDraft(undefined); }} key={`capture:${scope}:${connection.token}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></BackLayer>
     {navigation.level === "picker"
-      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} />
+      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings}
+          computerSwitcher={<ComputerSwitcher manager={manager} onSelect={switchComputer} onAdd={() => { setAddingComputer(true); setSettingsOpen(true); }} />} />
       : navigation.agentId !== "codex"
         ? <React.Suspense fallback={<main className="agent-workspace"><p className="inline-loading">正在打开 Agent…</p></main>}><AgentWorkspace navigation={navigation} onNavigate={navigate} onBack={requestNavigationBack} onOpenAgents={() => navigate(agentPicker())} onOpenSettings={openComputerSettings} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={`${scope}:${navigation.agentId}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></React.Suspense>
-        : <Workspace navigation={navigation} onSelectSession={(id, internal) => navigate(id ? agentSession("codex", id) : agentList("codex"), internal)} settingsOpen={settingsOpen} preferences={preferences} onOpenSettings={openComputerSettings} onSettingsTools={setCodexSettings} intakeShare={intakeShare} onShareDone={finishIntakeShare} onCaptureIntake={captureIntake} intakeShortcut={intakeShortcut} onShortcutOpened={shortcutOpened} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={scope} connection={connection} scope={scope} onOpenAgents={() => navigate(agentPicker())} />}
+        : <Workspace navigation={navigation} onSelectSession={(id, internal) => navigate(id ? agentSession("codex", id) : agentList("codex"), internal)} settingsOpen={settingsOpen} preferences={preferences} onOpenSettings={openComputerSettings} onSettingsTools={setCodexSettings} intakeShare={intakeShare} onShareDone={finishIntakeShare} onCaptureIntake={captureIntake} intakeShortcut={intakeShortcut} onShortcutOpened={shortcutOpened} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={scope} connection={connection} recordComputer={manager.recordComputer} scope={scope} onOpenAgents={() => navigate(agentPicker())} />}
     <FeedbackHost key={`feedback:${scope}`} scope={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} navigation={navigation} page={settingsOpen ? "设置" : navigation.level === "picker" ? "选择 Agent" : navigation.level === "session" ? "会话" : "会话列表"} />
-    <BackLayer open={settingsOpen} close={() => setSettingsOpen(false)} priority={50}><GlobalSettings key={`settings:${scope}`} connection={connection} settingsOpen={settingsOpen} onClose={() => setSettingsOpen(false)} onApply={profile => { if (window.dispatchEvent(new Event(productBeforeNavigate, { cancelable: true }))) setConnection(profile); }} preferences={preferences} codex={navigation.agentId === "codex" ? codexSettings : null} /></BackLayer>
+    <BackLayer open={settingsOpen} close={() => setSettingsOpen(false)} priority={50}><GlobalSettings key={`settings:${scope}`} manager={manager} addingComputer={addingComputer} settingsOpen={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} codex={navigation.agentId === "codex" ? codexSettings : null} /></BackLayer>
     <BackLayer open={Boolean(recoveredVoice.notice)} close={recoveredVoice.dismiss} priority={100}>{recoveredVoice.notice && createPortal(<div className="voice-scrim"><section className="voice-sheet" role="dialog" aria-modal="true" aria-label="语音结果已取回">
         <header><strong>语音结果已取回</strong></header>
         <p>{recoveredVoice.notice.message}</p>
@@ -258,7 +271,7 @@ export function App() {
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";
 
-function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onOpenSettings, onSettingsTools, intakeShare, onShareDone, onCaptureIntake, intakeShortcut, onShortcutOpened, handoffTarget, onTargetOpened, onCapture, voiceRecovery, connection, scope, onOpenAgents }: { navigation: Navigation; onSelectSession: (id: string | null, internal?: boolean) => boolean; settingsOpen: boolean; preferences: CodexPreferences; onOpenSettings: () => void; onSettingsTools: (tools: CodexSettingsTools | null) => void; intakeShare: SharePayload | null; onShareDone: (id: string) => void; onCaptureIntake: (draft: CaptureInitialDraft) => void; intakeShortcut: IntakeShortcut | null; onShortcutOpened: (id: number) => void; handoffTarget: SessionTarget | null; onTargetOpened: () => void; onCapture: () => void; voiceRecovery: VoiceRecoveryPort; connection: ConnectionProfile; scope: string; onOpenAgents: () => void }) {
+function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onOpenSettings, onSettingsTools, intakeShare, onShareDone, onCaptureIntake, intakeShortcut, onShortcutOpened, handoffTarget, onTargetOpened, onCapture, voiceRecovery, connection, recordComputer, scope, onOpenAgents }: { navigation: Navigation; onSelectSession: (id: string | null, internal?: boolean) => boolean; settingsOpen: boolean; preferences: CodexPreferences; onOpenSettings: () => void; onSettingsTools: (tools: CodexSettingsTools | null) => void; intakeShare: SharePayload | null; onShareDone: (id: string) => void; onCaptureIntake: (draft: CaptureInitialDraft) => void; intakeShortcut: IntakeShortcut | null; onShortcutOpened: (id: number) => void; handoffTarget: SessionTarget | null; onTargetOpened: () => void; onCapture: () => void; voiceRecovery: VoiceRecoveryPort; connection: ConnectionProfile; recordComputer: (source: ConnectionProfile, data: ConnectionCheck) => void; scope: string; onOpenAgents: () => void }) {
   const scopeAbortRef = useRef(new AbortController());
   const diagnosticJournalRef = useRef(createConnectionJournal());
   const diagnosticEpochRef = useRef(0);
@@ -1650,8 +1663,9 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       if (cancelled || inFlight || !token.trim() || document.hidden) return;
       inFlight = true;
       try {
-        await apiGet<{ ok: boolean }>(buildUrl(endpoint, "/api/connection"), token);
+        const data = await apiGet<ConnectionCheck>(buildUrl(endpoint, "/api/connection"), token);
         if (cancelled) return;
+        recordComputer(connection, data);
         setConnectionState((current) => (current === "testing" ? current : "ok"));
       } catch (error) {
         setConnectionState((current) => (current === "testing" ? current : "error"));
@@ -1689,7 +1703,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       {projectPicker !== null && createPortal(<NewThreadProjectPicker endpoint={endpoint} token={token} initialCwd={projectPicker} notice={isNewThread ? activeRuntime.lastTurnError : undefined}
         onChoose={cwd => chooseNewThreadProject(cwd)} onCancel={() => chooseNewThreadProject(null)} />, document.body)}
       {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onCancel={cancelIntakeShare} />, document.body)}
-      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={connection.name} project={workspaceProject}
+      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={profileDisplayName(connection)} project={workspaceProject}
         connection={{ label: workspaceConnectionLabel, state: connectionState }} leading="menu" leadingLabel="打开线程列表"
         onLeading={() => setSidebarOpen(true)} onSwitchAgent={onOpenAgents} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />
 

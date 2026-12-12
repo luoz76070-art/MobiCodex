@@ -1551,11 +1551,24 @@ textarea {
   gap: var(--space-8);
 }
 
-.profile-row {
+.profile-row, .profile-rename {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 38px 38px;
+  grid-template-columns: minmax(0, 1fr) auto 44px 44px;
   gap: var(--space-8);
 }
+.profile-rename { grid-template-columns: minmax(0, 1fr) auto auto; }
+.profile-row select, .profile-rename input { min-width: 0; }
+.profile-row button, .profile-rename button { min-height: 44px; min-width: 44px; }
+.profile-row button:not(.icon-button), .profile-rename button { padding: 0; background: none; border: 0; color: var(--text); font: inherit; }
+.settings-sheet { scroll-padding-top: 96px; }
+.computer-switch, .computer-option { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; background: none; border: 0; color: var(--text); font: inherit; text-align: left; }
+.computer-switch { flex: none; padding: 0 max(var(--space-20), calc((100% - 728px) / 2)); font-size: var(--font-size-15); }
+.computer-switch span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.computer-option { width: 100%; padding: var(--space-12) 0; border-top: 1px solid var(--hairline); }
+.computer-option span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.computer-option small { color: var(--muted); }
+.computer-option[aria-pressed="true"] { font-weight: 600; }
+.computer-switch svg, .computer-option svg { flex: none; }
 
 .segmented {
   display: grid;

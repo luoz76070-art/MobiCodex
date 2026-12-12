@@ -6,7 +6,9 @@ import { build } from 'esbuild';
 import ts from 'typescript';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-navigation-'));
-await build({ stdin: { contents: "export * from './apps/mobile/src/app/navigation.ts'; export * from './apps/mobile/src/app/sessionTargets.ts'; export { parseAttentionKey } from './apps/mobile/src/features/notify/attention.ts'; export { createBackLayers } from './apps/mobile/src/shared/BackLayers.tsx';", resolveDir: process.cwd(), loader: 'ts' },
+await build({ stdin: { contents: `export * from './apps/mobile/src/app/navigation.ts'; export * from './apps/mobile/src/app/sessionTargets.ts';
+  export { profileScope, pairedProfile, upsertConnectionProfile, profileDisplayName } from './apps/mobile/src/features/connection/profiles.ts';
+  export { parseAttentionKey } from './apps/mobile/src/features/notify/attention.ts'; export { createBackLayers } from './apps/mobile/src/shared/BackLayers.tsx';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'navigation.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')], define: { 'import.meta.env': '{}' } });
 const oldStorage = globalThis.localStorage;
 globalThis.localStorage = { getItem: () => null };
@@ -23,7 +25,9 @@ export function memoryStorage(entries = []) {
 }
 const source = await fs.readFile('apps/mobile/src/app/App.tsx', 'utf8');
 const ast = ts.createSourceFile('App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const body = ast.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === 'App').getText(ast).replace('export function', 'function');
+const profilesSource = await fs.readFile('apps/mobile/src/features/connection/useConnectionProfiles.ts', 'utf8');
+const profilesAst = ts.createSourceFile('profiles.ts', profilesSource, ts.ScriptTarget.Latest, true);
+const body = [profilesAst, ast].map(tree => tree.statements.find(n => ts.isFunctionDeclaration(n) && ['App', 'useConnectionProfiles'].includes(n.name?.text)).getText(tree).replace('export function', 'function')).join('\n');
 const js = ts.transpileModule(body, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 export const findElement = (tree, type) => !tree || typeof tree !== 'object' ? undefined : tree.type === type ? tree : [tree.props?.notice, ...(tree.props?.children?.flat(Infinity) ?? [])].map(child => findElement(child, type)).find(Boolean);
 
@@ -53,7 +57,14 @@ export function appNavigationFixture(initial = navigationModel.agentPicker(), en
     saveNavigation: (...args) => withStorage(storage, () => navigationModel.saveNavigation(...args)),
     sessionTargetNavigation: (...args) => withStorage(storage, () => navigationModel.sessionTargetNavigation(...args)),
     requestNavigationBack() { events.dispatchEvent(new Event('product-back', { cancelable: true })); },
-    loadConnectionProfiles: () => [profile], defaultProfileId: profile.id,
+    loadConnectionProfiles: () => options.profiles ?? [profile, { ...profile, id: 'second' }, { ...profile, id: 'third' }],
+    profileScope: navigationModel.profileScope, pairedProfile: navigationModel.pairedProfile, upsertConnectionProfile: navigationModel.upsertConnectionProfile,
+    assertSecureEndpoint() {},
+    async saveConnectionProfiles(profiles, id) {
+      storage.setItem('connectionProfiles', JSON.stringify(profiles)); storage.setItem('activeConnectionProfileId', id);
+      options.onSave?.(profiles, id);
+    },
+    saveConnectionSettings(endpoint, token) { storage.setItem('relayEndpoint', endpoint); storage.setItem('relayToken', token); },
     normalizeEndpoint: value => value, defaultSplitMode: 'auto', defaultApprovalPolicy: 'never', defaultSandboxMode: 'workspace-write',
     useVoiceRecovery: () => ({ recovery: {}, notice: null }), useAttention(_endpoint, _token, callback) {
       notification = callback;
@@ -73,7 +84,7 @@ export function appNavigationFixture(initial = navigationModel.agentPicker(), en
     },
     buildUrl: (_endpoint, route) => route, newThreadId: '__new_thread__', SystemNotice: 'Notice', AbortController,
     productBeforeNavigate: "product-before-navigate", localStorage: storage, window: Object.assign(events, { setTimeout: () => 0, clearTimeout() {} }), Event,
-    BackLayersContext: { Provider: 'Provider' }, BackLayer: 'BackLayer', AgentPicker: 'Picker',
+    BackLayersContext: { Provider: 'Provider' }, BackLayer: 'BackLayer', AgentPicker: 'Picker', ComputerSwitcher: 'ComputerSwitcher',
     ProductRemoteShell: 'Shell', WorkItemsPage: 'Items', CapturePanel: 'Capture', AgentWorkspace: 'AgentWorkspace', Workspace: 'Workspace', GlobalSettings: 'Settings', FeedbackHost: 'FeedbackHost',
   };
   const Component = new Function(...Object.keys(hooks), js + '; return App;')(...Object.values(hooks));
@@ -94,7 +105,7 @@ export function appNavigationFixture(initial = navigationModel.agentPicker(), en
     register(tree); return tree;
   }
   const fixture = { cleared, requests, storage: storage.values, storagePort: storage, events, scope, render, get intake() { return intake; },
-    notify: target => notification(target),
+    notify: (target, profileId) => notification(target, profileId),
     async settle() { for (let i = 0; i < 6; i++) { render(); await new Promise(resolve => setImmediate(resolve)); } return render(); },
     retry() {
       const notice = findElement(render(), 'Notice');

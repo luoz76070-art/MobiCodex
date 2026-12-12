@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiDelete, apiGet, apiPost, assertSecureEndpoint, buildUrl, normalizeEndpoint, toFriendlyFetchError } from "./http";
 import { GatewayPanel } from "./GatewayPanel";
 
 type Device = { id: string; name: string; createdAt: string };
 
-export function PairingPanel({ endpoint, token, onPaired }: { endpoint: string; token: string; onPaired: (endpoint: string, token: string) => Promise<void> }) {
+export function PairingPanel({ endpoint, token, adding, onPaired }: { endpoint: string; token: string; adding: boolean; onPaired: (endpoint: string, token: string) => Promise<void> }) {
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (adding) panel.current?.scrollIntoView({ block: "start" });
+  }, [adding]);
   const [pairingText, setPairingText] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -50,8 +54,8 @@ export function PairingPanel({ endpoint, token, onPaired }: { endpoint: string; 
     finally { setBusy(false); }
   }
 
-  return <section className="settings-section pairing-section">
-    <h3>配对与设备</h3>
+  return <section ref={panel} className="settings-section pairing-section">
+    <h3>{adding ? "添加电脑" : "配对与设备"}</h3>
     <p className="setting-description">在电脑上的 MobiCodex 网关生成配对码（也可以让 Codex 的 MobiCodex 插件生成），粘贴到这里。配对码 5 分钟内有效，只能用一次。</p>
     <label className="pairing-input"><span>配对信息</span><textarea aria-label="配对信息" value={pairingText} maxLength={4096} placeholder="粘贴电脑配对信息或一次性配对码" onChange={event => setPairingText(event.target.value)} /></label>
     <div className="settings-actions">

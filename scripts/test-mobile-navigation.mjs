@@ -3,6 +3,79 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { navigationModel as m, memoryStorage, withStorage, appNavigationFixture, findElement as find } from './helpers/mobile-navigation-fixture.mjs';
 
+const computers = ['a', 'b'].map(id => ({ id, cacheNamespace: 'fixed', name: `Fallback ${id}`,
+  endpoint: `https://gateway.example/r/${id}`, token: `fixture-${id}`, computerName: `Studio ${id}` }));
+
+test('profileDisplayName prefers a custom name, then the computer, then the legacy name', () => {
+  assert.equal(m.profileDisplayName({ name: 'Legacy' }), 'Legacy');
+  assert.equal(m.profileDisplayName(computers[0]), 'Studio a');
+  assert.equal(m.profileDisplayName({ ...computers[0], customName: 'Office' }), 'Office');
+});
+
+test('profile hook: normalized pairing updates only the same endpoint, new and forced pairs preserve the old credentials', async t => {
+  const f = appNavigationFixture(undefined, [], { profiles: computers.slice(0, 1) }); t.after(() => f.stop());
+  const manager = () => find(f.render(), 'Settings').props.manager;
+  await manager().renameConnectionProfile(' Office ');
+  await manager().applyPairedConnection(`${computers[0].endpoint}/`, 'fixture-paired');
+  const original = manager().active;
+  assert.equal(original.id, 'a'); assert.equal(original.customName, 'Office'); assert.equal(original.token, 'fixture-paired');
+  assert.notEqual(original.cacheNamespace, 'fixed'); assert.equal(manager().profiles.length, 1);
+  await manager().applyPairedConnection(computers[1].endpoint, computers[1].token);
+  const second = manager().active;
+  assert.notEqual(second.id, 'a'); assert.equal(second.customName, undefined); assert.equal(second.computerName, undefined);
+  assert.equal(f.storage.get('activeConnectionProfileId'), second.id);
+  assert.deepEqual(manager().profiles, [second, original]);
+  await manager().applyPairedConnection(second.endpoint, 'fixture-third', true);
+  assert.notEqual(manager().active.id, second.id); assert.deepEqual(manager().profiles.slice(1), [second, original]);
+});
+
+test('picker switches in both directions without restoring a saved session and offers forced pairing', async t => {
+  const f = appNavigationFixture(undefined, [], { profiles: computers }); t.after(() => f.stop());
+  const picker = () => find(f.render(), 'Picker').props.computerSwitcher.props;
+  for (const profile of [computers[1], computers[0]]) {
+    f.storage.set(`mobileCodexNavigationV1:${m.profileScope(profile)}`, JSON.stringify(m.agentSession('claude', 'previous')));
+    await picker().onSelect(profile.id);
+    assert.equal(picker().manager.active.id, profile.id);
+    assert.equal(f.storage.get('activeConnectionProfileId'), profile.id);
+    assert.equal(f.storage.get('relayEndpoint'), profile.endpoint); assert.equal(f.storage.get('relayToken'), profile.token);
+  }
+  picker().onAdd(); const settings = find(f.render(), 'Settings').props;
+  assert.ok(settings.settingsOpen && settings.addingComputer);
+});
+
+test('computer checks save changes only, preserve scope, ignore replaced credentials and never switch the active profile', async t => {
+  let writes = 0;
+  const f = appNavigationFixture(undefined, [], { profiles: computers, onSave: () => writes++ }); t.after(() => f.stop());
+  const manager = () => find(f.render(), 'Settings').props.manager;
+  const result = { ok: true, authenticated: true, computer: { id: 'relay-a', name: 'Studio' } };
+  manager().recordComputer(computers[0], result); manager().recordComputer(computers[0], result);
+  manager().recordComputer(computers[0], { ok: true, authenticated: true }); await f.settle();
+  assert.equal(writes, 1); assert.equal(manager().active.computerId, 'relay-a'); assert.equal(m.profileScope(manager().active), m.profileScope(computers[0]));
+  await manager().renameConnectionProfile('Study'); await manager().renameConnectionProfile('  ');
+  assert.equal(m.profileDisplayName(manager().active), 'Studio');
+  await manager().applyPairedConnection(computers[0].endpoint, 'replacement');
+  await manager().selectConnectionProfile('b');
+  manager().recordComputer(computers[0], { ...result, computer: { id: 'old', name: 'Stale' } }); await f.settle();
+  assert.equal(manager().active.id, 'b'); assert.equal(manager().profiles[0].computerName, 'Studio');
+  assert.equal(writes, 5);
+});
+
+test('notifications switch before resolving a session; missing profiles and blocked switches never fall through to A', async t => {
+  const f = appNavigationFixture(undefined, [], { profiles: computers }); t.after(() => f.stop());
+  const target = { agentId: 'claude', sessionId: 'same-id', title: '' };
+  const block = event => event.preventDefault(); f.events.addEventListener('product-before-navigate', block);
+  await f.notify(target, 'b'); await f.settle(); f.events.removeEventListener('product-before-navigate', block);
+  await f.notify(target, 'deleted'); await f.settle();
+  assert.equal(f.requests.length, 0); assert.equal(find(f.render(), 'Picker').props.token, computers[0].token);
+  await f.notify(target, 'b'); await f.settle();
+  assert.equal(f.requests[0][1], computers[1].token);
+  const workspace = find(f.render(), 'AgentWorkspace').props;
+  assert.equal(workspace.scope, m.profileScope(computers[1])); assert.deepEqual(workspace.navigation, m.agentSession('claude', 'same-id'));
+  await f.notify({ kind: 'connection' }, 'a'); await f.settle();
+  const settings = find(f.render(), 'Settings').props;
+  assert.ok(settings.settingsOpen); assert.equal(settings.manager.active.id, 'a');
+});
+
 for (const id of ['codex', 'claude', 'deepseek', 'ccdesk']) {
   test(`${id}: back follows only its own branch, one step per event`, () => {
     const f = appNavigationFixture(m.agentSession(id, 'conversation'));
@@ -157,17 +230,16 @@ for (const [name, options, expected] of [
     assert.deepEqual(find(f.render(), 'AgentWorkspace').props.navigation, expected);
   });
 }
-test('connection changes restore each scope before rendering, never persist the outgoing page to the incoming scope', () => {
+test('connection changes restore each scope before rendering, never persist the outgoing page to the incoming scope', async () => {
   const f = appNavigationFixture(m.agentSession('claude', 'original'));
-  const next = { id: 'second', cacheNamespace: 'fixed', endpoint: '', token: '', name: '另一合成连接' };
   f.storage.set('mobileCodexNavigationV1:second:fixed:', JSON.stringify(m.agentList('ccdesk')));
   try {
     const originalWorkspace = find(f.render(), 'AgentWorkspace');
-    find(f.render(), 'Settings').props.onApply(next); f.render();
+    await find(f.render(), 'Settings').props.manager.selectConnectionProfile('second'); f.render();
     assert.deepEqual(find(f.render(), 'AgentWorkspace').props.navigation, m.agentList('ccdesk'));
     originalWorkspace.props.onOpenAgents(); assert.deepEqual(find(f.render(), 'AgentWorkspace').props.navigation, m.agentList('ccdesk'), 'stale callbacks cannot navigate another connection');
-    find(f.render(), 'Settings').props.onApply({ ...next, id: 'third' }); f.render(); assert.ok(find(f.render(), 'Picker'));
-    find(f.render(), 'Settings').props.onApply({ ...next, id: 'test' }); f.render();
+    await find(f.render(), 'Settings').props.manager.selectConnectionProfile('third'); f.render(); assert.ok(find(f.render(), 'Picker'));
+    await find(f.render(), 'Settings').props.manager.selectConnectionProfile('test'); f.render();
     assert.deepEqual(find(f.render(), 'AgentWorkspace').props.navigation, m.agentSession('claude', 'original'));
   } finally { f.stop(); }
 });
@@ -191,7 +263,7 @@ test('a delayed external target cannot move a different connection or a manually
   finish({ agents: [{ id: 'ccdesk', sessionApi: 1 }] }); await f.settle();
   assert.ok(find(f.render(), 'Picker')); assert.match(find(f.render(), 'Notice').props.children[0], /页面已变化/);
   f.retry();
-  find(f.render(), 'Settings').props.onApply({ id: 'second', cacheNamespace: 'fixed', endpoint: '', token: '', name: '合成连接' }); f.render();
+  await find(f.render(), 'Settings').props.manager.selectConnectionProfile('second'); f.render();
   finish({ agents: [{ id: 'ccdesk', sessionApi: 1 }] }); await f.settle();
   assert.ok(find(f.render(), 'Picker')); assert.equal(find(f.render(), 'Notice'), undefined);
 });
@@ -218,10 +290,10 @@ test('pending shares stay in their connection scope and are not handed to a diff
   f.intake.onShare({ id: 'scoped-share', images: [], text: '合成说明' }); await f.settle();
   f.events.removeEventListener('product-before-navigate', protect);
   const settings = find(f.render(), 'Settings');
-  settings.props.onApply({ id: 'second', cacheNamespace: 'fixed', endpoint: '', token: '', name: '另一合成连接' }); await f.settle();
+  await settings.props.manager.selectConnectionProfile('second'); await f.settle();
   assert.ok(find(f.render(), 'Picker')); assert.equal(find(f.render(), 'Notice'), undefined); assert.deepEqual(f.cleared, []);
   find(f.render(), 'Picker').props.onSelect('codex'); await f.settle();
   assert.equal(find(f.render(), 'Workspace').props.intakeShare, null);
-  settings.props.onApply({ id: 'test', cacheNamespace: 'fixed', endpoint: '', token: '', name: '合成连接' }); await f.settle();
+  await settings.props.manager.selectConnectionProfile('test'); await f.settle();
   assert.equal(find(f.render(), 'Workspace').props.intakeShare.id, 'scoped-share'); assert.deepEqual(f.cleared, []);
 });
