@@ -1,6 +1,7 @@
 import { registerFeedbackRoutes } from './feedbackRoutes.js';
 import type { FeedbackIssueClient } from '../feedback/github.js';
 import { defaultGatewayConfigPath } from '../gateway/config.js';
+import { createComputerName } from "../gateway/computer.js";
 import { CaptureAssetStore } from '../capture/store.js';
 import path from "node:path";
 import { openHandoffTarget } from "./handoffChannels.js";
@@ -45,7 +46,7 @@ export type RelayServerOptions = {
   config?: RelayConfig;
   logger?: boolean;
   keepAwakePorts?: KeepAwakePorts;
-  gateway?: { snapshot: () => GatewayRuntimeStatus; diagnostics?: ReturnType<typeof createGatewayDiagnostics>["snapshot"]; managerKey: string; requestStop: () => void };
+  gateway?: { snapshot: () => GatewayRuntimeStatus; displayName?: string; relayId?: string; diagnostics?: ReturnType<typeof createGatewayDiagnostics>["snapshot"]; managerKey: string; requestStop: () => void };
   services?: Partial<{
     store: CodexStore;
     live: LiveCodex;
@@ -191,7 +192,9 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
     return { submission: submissions.receipt(id) };
   });
 
-  app.get("/api/connection", async () => ({ ok: true, authenticated: true }));
+  const computerId = options.gateway?.relayId ?? options.gateway?.snapshot().instanceId ?? randomUUID();
+  const computerName = createComputerName(options.gateway?.displayName);
+  app.get("/api/connection", async () => ({ ok: true, authenticated: true, computer: { id: computerId, name: await computerName() } }));
   app.get("/api/diagnostics", async () => ({ schema: "mobile-codex-gateway-diagnostics-v1", buildId: gatewayBuildId,
     keepAwake: keepAwake.snapshot(),
     tunnel: options.gateway?.diagnostics?.() ?? { enabled: false, omitted: 0, events: [] } }));

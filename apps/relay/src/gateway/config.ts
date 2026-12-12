@@ -16,7 +16,7 @@ const brokerSchema = z.object({ brokerUrl: z.string(), relayId: z.string().regex
 const schema = z.object({
   version: z.literal(1), port: z.number().int().min(1).max(65535), token: secret, managerKey: secret,
   codexHome: absolutePath, workspace: absolutePath, desktopTransport: z.literal("native"),
-  tunnel: brokerSchema.optional(), publicEndpoint: z.string().optional(),
+  tunnel: brokerSchema.optional(), publicEndpoint: z.string().optional(), displayName: z.string().trim().optional(),
   opencode: openCodeConfigSchema.optional(),
   claude: claudeConfigSchema.optional(),
   deepseek: deepSeekConfigSchema.optional(),

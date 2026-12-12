@@ -32,7 +32,8 @@ export async function startManagedGateway(input: ManagedConfig, dataDirectory?: 
       claudeCli: config.claudeCli, keepAwake: config.keepAwake, feedback: config.feedback,
       feedbackHide: [config.managerKey, config.tunnel?.relaySecret, hostOf(config.tunnel?.brokerUrl), hostOf(config.publicEndpoint)].filter((value): value is string => Boolean(value)) },
     logger: false,
-    gateway: { snapshot, diagnostics: diagnostics.snapshot, managerKey: config.managerKey, requestStop: () => { void stop().catch(() => console.error('{"error":"GATEWAY_STOP_FAILED"}')); } },
+    gateway: { snapshot, displayName: config.displayName, relayId: config.tunnel?.relayId,
+      diagnostics: diagnostics.snapshot, managerKey: config.managerKey, requestStop: () => { void stop().catch(() => console.error('{"error":"GATEWAY_STOP_FAILED"}')); } },
   });
   app.addHook("onClose", async () => { tunnel?.stop(); await tunnel?.done; finish(); });
   function stop(): Promise<void> {

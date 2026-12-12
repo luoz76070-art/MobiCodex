@@ -11,9 +11,34 @@ import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 import { initializeGateway, readManagedConfig, parseManagedConfig, pairingEndpoint } from '../dist/gateway/config.js';
 import { startManagedGateway } from '../dist/gateway/managedGateway.js';
+import { createComputerName } from '../dist/gateway/computer.js';
 import { inspectGateway, gatewayErrorMessage } from '../dist/gateway/cli.js';
 
 const execute = promisify(execFile);
+test('connection returns only the configured computer name and tunnel relay ID after authentication', async t => {
+  const b = await broker(t), f = await fixture(t);
+  await f.start({ ...f.config, displayName: '  Studio A  ', tunnel: b.config });
+  assert.equal((await f.call('/api/connection', { token: 'wrong' })).status, 401);
+  assert.deepEqual(await (await f.call('/api/connection')).json(), {
+    ok: true, authenticated: true, computer: { name: 'Studio A', id: b.config.relayId },
+  });
+});
+test('connection without a tunnel uses the gateway instance ID', async t => {
+  const f = await fixture(t), service = await f.start({ ...f.config, displayName: 'Studio B' });
+  const { computer } = await (await f.call('/api/connection')).json();
+  assert.deepEqual(computer, { name: 'Studio B', id: service.snapshot().instanceId });
+});
+test('computer name lookup is lazy, cached and falls back to hostname if scutil fails', async () => {
+  let calls = 0;
+  const read = async () => { calls++; throw new Error('unavailable'); };
+  assert.equal(await createComputerName('  Studio  ', read)(), 'Studio');
+  const lookup = createComputerName(' ', read, () => 'fixture.local');
+  assert.equal(calls, 0);
+  assert.deepEqual(await Promise.all([lookup(), lookup()]), ['fixture', 'fixture']);
+  assert.equal(await lookup(), 'fixture');
+  assert.equal(calls, 1);
+  assert.equal(await createComputerName(undefined, async () => 'Studio C\n')(), 'Studio C');
+});
 test('manual gateway diagnostics require authentication and expose only bounded runtime metadata', async t => {
   const f = await fixture(t); await f.start();
   assert.equal((await f.call('/api/diagnostics', { token: 'wrong' })).status, 401);
