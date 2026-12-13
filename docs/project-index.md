@@ -25,6 +25,7 @@
   - CC Desk：[C0](plans/2026-11-14-c0-cc-desk-control.md)、[C2](plans/2026-11-15-c2-ccdesk-gateway.md)
   - Claude CLI：[C4](plans/2026-11-17-c4-claude-cli-channel.md)、[C4a](plans/2026-11-17-c4a-claude-cli-readonly.md)、[C4b](plans/2026-11-17-c4b-claude-cli-run.md)
   - [F3 分享入口和桌面快捷方式](plans/2026-11-15-f3-share-and-shortcuts.md)
+  - [分享进收件箱](plans/2026-12-13-share-inbox.md)
 
 ## 文档目录
 

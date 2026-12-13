@@ -27,6 +27,8 @@ export type RelayConfig = {
   feedbackHide?: string[];
   /** Days a done/returned capture card keeps its images; 0 keeps them forever. */
   retentionDays?: number;
+  /** Share inbox directory (absolute or `~/…`); defaults to `<dataDirectory>/inbox`, else `<defaultCwd>/.mobile-codex/inbox`. */
+  inboxDir?: string;
 };
 
 export function loadConfig(): RelayConfig {
@@ -61,6 +63,7 @@ export function loadConfig(): RelayConfig {
     desktopTransport,
     retentionDays,
     keepAwake: process.env.MOBILE_CODEX_KEEP_AWAKE !== "false",
+    ...(process.env.MOBILE_CODEX_INBOX_DIR ? { inboxDir: process.env.MOBILE_CODEX_INBOX_DIR } : {}),
     ...(opencode?.success ? { opencode: opencode.data } : {}),
     ...(claude?.success ? { claude: claude.data } : {}),
     ...(deepseek?.success ? { deepseek: deepseek.data } : {}),
