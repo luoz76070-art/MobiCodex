@@ -9,6 +9,7 @@ import { deepSeekConfigSchema } from "../agents/deepSeekProtocol.js";
 import { ccDeskConfigSchema } from "../agents/ccDeskProtocol.js";
 import { claudeCliConfigSchema } from "../agents/claudeCliAdapter.js";
 import { feedbackConfigSchema } from "../feedback/github.js";
+import { isInboxDir } from "../inbox/inbox.js";
 
 const absolutePath = z.string().refine(value => path.isAbsolute(value));
 const secret = z.string().min(32).max(512);
@@ -24,6 +25,7 @@ const schema = z.object({
   claudeCli: claudeCliConfigSchema.optional(),
   keepAwake: z.boolean().default(true),
   feedback: feedbackConfigSchema.optional(),
+  inboxDir: z.string().trim().min(1).refine(isInboxDir).optional(),
 }).strict();
 export type ManagedConfig = z.infer<typeof schema>;
 

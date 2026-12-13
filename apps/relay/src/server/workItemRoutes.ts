@@ -12,9 +12,10 @@ import type { DeviceRegistry } from './devices.js';
 import { createEventStream } from './eventStream.js';
 import { CaptureAssetStore } from '../capture/store.js';
 import { WorkItemStore } from '../workItems/store.js';
+import { inboxLimits, inboxRequestSchema, saveToInbox } from '../inbox/inbox.js';
 import { bytes, captureSchema, fieldsSchema, limits, mutationSchema, stateSchema, uuid, workItemError } from '../workItems/schema.js';
 
-export function createWorkItemRoutes(context: { retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
+export function createWorkItemRoutes(context: { inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
   streams: Set<PassThrough>; deviceStreams: Map<string, Set<PassThrough>> }) {
   const { owners, devices, streams, deviceStreams } = context;
   let pending: Promise<WorkItemStore> | undefined;
@@ -48,6 +49,25 @@ export function createWorkItemRoutes(context: { retentionDays?: number; openHand
     cancelHandoffs() { handoffs.stop(); progress.stop(); },
     async stop() { stopped = true; clearInterval(retentionTimer); handoffs.stop(); progress.stop(); if (pending) await (await pending).drain().catch(() => {}); },
     register(app: FastifyInstance) {
+      const inbox = context.inbox;
+      if (inbox) app.register(async routes => {
+        routes.setErrorHandler((error, _request, reply) => {
+          if (error instanceof z.ZodError || error instanceof SyntaxError) return reply.code(400).send({ error: 'invalid_request' });
+          const value = error as { statusCode?: number; message?: string };
+          if (value.statusCode === 413) return reply.code(413).send({ error: 'inbox_payload_too_large' });
+          const known = value.message && /^(inbox|work_item)_[a-z_]+$/.test(value.message);
+          if (known || value.statusCode === 401) return reply.code(value.statusCode ?? 500).send({ error: known ? value.message : 'unauthorized' });
+          return reply.code(500).send({ error: 'inbox_unavailable' });
+        });
+        // Share inbox: one JSON file per share for local tools; an attached request also becomes a task card.
+        routes.post('/api/inbox', { bodyLimit: inboxLimits.body }, async request => {
+          guard(request)();
+          const input = inboxRequestSchema.parse(request.body);
+          return saveToInbox(inbox.dir, input, { computerName: inbox.computerName, createCard: async (uid, card) => {
+            await (await store()).create(uid, { kind: 'task', ...card, assets: [], codeRefs: [] }, owners.get(request)!, { mutationId: randomUUID(), expectedRevision: 0 }, guard(request));
+          } });
+        });
+      });
       app.register(async routes => {
         routes.setErrorHandler((error, _request, reply) => {
           if (error instanceof z.ZodError || error instanceof SyntaxError) return reply.code(400).send({ error: 'invalid_request' });

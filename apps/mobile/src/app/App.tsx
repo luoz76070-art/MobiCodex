@@ -19,6 +19,7 @@ import { CapturePanel } from '../features/capture/CapturePanel';
 import { Intake, intakeAvailable, shareFiles, shareText, type SharePayload, type ShortcutPayload } from '../features/intake/plugin';
 import { useIntake } from '../features/intake/useIntake';
 import { ShareSheet, type ShareAction } from '../features/intake/ShareSheet';
+import { inboxBody, inboxFailure, inboxSavedMessage, type InboxSaved } from '../features/intake/inbox';
 import { useDeviceRevoked } from "../features/connection/useDeviceRevoked";
 import { deviceRevokedMessage } from "../features/connection/authorization";
 import { ComposerSessionStatus } from "../features/chat/SessionStatus";
@@ -1191,6 +1192,18 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
     onShareDone(payload.id);
   }
 
+  async function saveIntakeToInbox(request: string, signal: AbortSignal) {
+    if (!intakeShare) return;
+    const payload = intakeShare, body = inboxBody(payload, request);
+    if (!body.text) throw new Error("收件箱只收文字和链接");
+    let saved: InboxSaved;
+    try { saved = await requestPost<InboxSaved>(buildUrl(endpoint, "/api/inbox"), token, body, signal); }
+    catch (error) { throw inboxFailure(error); }
+    signal.throwIfAborted(); scopeAbortRef.current.signal.throwIfAborted();
+    setStatus(inboxSavedMessage(profileDisplayName(connection), saved));
+    onShareDone(payload.id);
+  }
+
   function removeAttachment(attachmentId: string) {
     const targetKey = activeThreadKey || newThreadId;
     updateRuntime(targetKey, (runtime) => {
@@ -1702,7 +1715,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
     <main className={`codex-shell ${layoutClass} ${resizingPane ? "is-resizing" : ""}`} style={shellStyle}>
       {projectPicker !== null && createPortal(<NewThreadProjectPicker endpoint={endpoint} token={token} initialCwd={projectPicker} notice={isNewThread ? activeRuntime.lastTurnError : undefined}
         onChoose={cwd => chooseNewThreadProject(cwd)} onCancel={() => chooseNewThreadProject(null)} />, document.body)}
-      {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onCancel={cancelIntakeShare} />, document.body)}
+      {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onInbox={saveIntakeToInbox} onCancel={cancelIntakeShare} />, document.body)}
       <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={profileDisplayName(connection)} project={workspaceProject}
         connection={{ label: workspaceConnectionLabel, state: connectionState }} leading="menu" leadingLabel="打开线程列表"
         onLeading={() => setSidebarOpen(true)} onSwitchAgent={onOpenAgents} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />

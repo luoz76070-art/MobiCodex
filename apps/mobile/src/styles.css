@@ -2592,3 +2592,6 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .intake-actions { display: grid; gap: var(--space-8); }
 .intake-actions button { padding: var(--space-12); overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--panel-soft); color: var(--text); font: inherit; cursor: pointer; }
 .intake-actions button:disabled { opacity: .5; cursor: default; }
+.intake-inbox { display: grid; gap: var(--space-8); }
+.intake-request { display: grid; gap: var(--space-4); color: var(--muted); }
+.intake-request textarea { width: 100%; box-sizing: border-box; padding: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--panel); color: var(--text); font: inherit; resize: vertical; }

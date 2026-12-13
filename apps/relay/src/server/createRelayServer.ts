@@ -6,6 +6,7 @@ import { CaptureAssetStore } from '../capture/store.js';
 import path from "node:path";
 import { openHandoffTarget } from "./handoffChannels.js";
 import { createWorkItemRoutes } from "./workItemRoutes.js";
+import { resolveInboxDir } from "../inbox/inbox.js";
 import { DeviceRegistry } from "./devices.js";
 import type { FastifyRequest } from "fastify";
 import { snapshotSender } from "./snapshotPatch.js";
@@ -99,7 +100,9 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   const modelSwitchRoutes = createModelSwitchRoutes({ liveTurns, store, codexHome: config.codexHome, resetAt: options.services?.quotaResetAt });
   const agentSessionRoutes = createAgentSessionRoutes({ onMessage: (owner, agentId, sessionId) => attention.watch(owner, { source: "agent", agentId, sessionId }), gateway: agentGateway, owners, devices, streams, deviceStreams, submissions, readImage });
   const captures = new CaptureAssetStore(config.defaultCwd);
-  const workItemRoutes = createWorkItemRoutes({ retentionDays: config.retentionDays, root: config.defaultCwd, captures, owners, devices, streams, deviceStreams, openHandoff: openHandoffTarget({ gateway: agentGateway, desktop: desktopControl, codex: store }) });
+  const computerName = createComputerName(options.gateway?.displayName);
+  const inboxDir = resolveInboxDir(config.inboxDir, config.dataDirectory ? path.join(config.dataDirectory, "inbox") : path.join(config.defaultCwd, ".mobile-codex", "inbox"));
+  const workItemRoutes = createWorkItemRoutes({ inbox: { dir: inboxDir, computerName }, retentionDays: config.retentionDays, root: config.defaultCwd, captures, owners, devices, streams, deviceStreams, openHandoff: openHandoffTarget({ gateway: agentGateway, desktop: desktopControl, codex: store }) });
   // A route may still await its upstream's first frame before reply.send(stream).
   // Cancel adapters before HTTP drain, otherwise onClose cannot release that wait.
   app.addHook("preClose", async () => { await awakeMonitor.stop(); voice.stop(); attention.stop(); workItemRoutes.cancelHandoffs(); for (const stream of streams) stream.destroy(); await Promise.all([agentGateway.stop(), desktopControl.messageQueue?.stop()]); });
@@ -193,7 +196,6 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   });
 
   const computerId = options.gateway?.relayId ?? options.gateway?.snapshot().instanceId ?? randomUUID();
-  const computerName = createComputerName(options.gateway?.displayName);
   app.get("/api/connection", async () => ({ ok: true, authenticated: true, computer: { id: computerId, name: await computerName() } }));
   app.get("/api/diagnostics", async () => ({ schema: "mobile-codex-gateway-diagnostics-v1", buildId: gatewayBuildId,
     keepAwake: keepAwake.snapshot(),
