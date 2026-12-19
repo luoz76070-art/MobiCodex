@@ -20,6 +20,9 @@ import { Intake, intakeAvailable, shareFiles, shareText, type SharePayload, type
 import { useIntake } from '../features/intake/useIntake';
 import { ShareSheet, type ShareAction } from '../features/intake/ShareSheet';
 import { inboxBody, inboxFailure, inboxSavedMessage, type InboxSaved } from '../features/intake/inbox';
+import { InboxSheet } from '../features/intake/InboxSheet';
+import { clipboardPreview, inboxTextBody, rememberClipboard } from '../features/intake/inboxEntry';
+import { readClipboardSoon, useClipboardOffer } from '../features/intake/useClipboardOffer';
 import { useDeviceRevoked } from "../features/connection/useDeviceRevoked";
 import { deviceRevokedMessage } from "../features/connection/authorization";
 import { ComposerSessionStatus } from "../features/chat/SessionStatus";
@@ -62,7 +65,7 @@ import { MessageBubble, MessageTimeline, ApprovalCard, AttachmentTray } from "..
 import { MessageMediaProvider } from "../features/chat/MessageImage";
 import { ComputerComposer } from "../features/chat/ComputerComposer";
 import { uploadAttachments } from "../features/chat/uploadAttachments";
-import { writeClipboard } from "../shared/clipboard";
+import { clipboardReadSupported, readClipboard, writeClipboard } from "../shared/clipboard";
 import { registerVoiceCodexDrafts } from "../features/voice/draftRecovery";
 import type { VoiceRecoveryPort } from "../features/voice/useVoiceRecovery";
 import { useVoiceRecovery } from "../features/voice/useVoiceRecovery";
@@ -101,6 +104,8 @@ export function App() {
   const handoffTarget = openedTarget?.scope === scope ? openedTarget.target : null;
   const targetOpened = useCallback(() => setOpenedTarget(null), []);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [inboxSheet, setInboxSheet] = useState<{ text: string } | null>(null);
+  const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean } | null>(null);
 
   // App-wide, not per page: since #42 a cold start opens the Agent picker, and a UI update that never
   // confirms itself here is rolled back by the native side on the next launch.
@@ -227,6 +232,34 @@ export function App() {
     }
   }
   useAttention(normalizeEndpoint(connection.endpoint), connection.token, openFromNotification, manager.profiles, connection.id);
+  // In-app inbox entries (#77): header button, clipboard offer, launcher shortcut. All save to the current computer.
+  const { offer: clipboardLinkOffer, dismiss: dismissClipboard } = useClipboardOffer(Boolean(connection.token) && !inboxSheet);
+  useEffect(() => {
+    if (!inboxNotice) return;
+    const timer = window.setTimeout(() => setInboxNotice(null), inboxNotice.error ? 8000 : 5000);
+    return () => window.clearTimeout(timer);
+  }, [inboxNotice]);
+  const saveInbox = useCallback(async (text: string, request: string, signal: AbortSignal) => {
+    const body = inboxTextBody(text, request);
+    if (!body.text) throw new Error("请先填写链接或文字");
+    let saved: InboxSaved;
+    try { saved = await requestPost<InboxSaved>(buildUrl(normalizeEndpoint(connection.endpoint), "/api/inbox"), connection.token, body, signal); }
+    catch (error) { throw inboxFailure(error); }
+    signal.throwIfAborted();
+    rememberClipboard(window.localStorage, body.text);
+    setInboxSheet(null);
+    setInboxNotice({ text: inboxSavedMessage(profileDisplayName(connection), saved), error: false });
+  }, [connection]);
+  const saveClipboardOffer = useCallback((text: string) => {
+    dismissClipboard(text);
+    void saveInbox(text, "", new AbortController().signal)
+      .catch(error => setInboxNotice({ text: error instanceof Error ? error.message : "没能存进收件箱，请重试", error: true }));
+  }, [dismissClipboard, saveInbox]);
+  const openInboxFromClipboard = useCallback(async () => {
+    setInboxSheet({ text: "" });
+    const text = await readClipboardSoon();
+    if (text) setInboxSheet(current => current && !current.text ? { text } : current);
+  }, []);
   useIntake({
     onShare: payload => {
       if (seenShares.current.has(payload.id)) return;
@@ -234,6 +267,7 @@ export function App() {
       enqueue({ kind: "share", target: { agentId: "codex", sessionId: null }, payload });
     },
     onShortcut: payload => {
+      if (payload.target === "inbox") { void openInboxFromClipboard(); return; }
       if (payload.target === "thread") {
         const target = parseAttentionKey(payload.key ?? "");
         if (!target) { setEntryNotice({ scope, id: -1, text: "快捷方式的会话入口无效，无法打开。" }); return; }
@@ -246,16 +280,24 @@ export function App() {
   function openHandoffTarget(target: HandoffTarget) {
     enqueue({ kind: "target", target });
   }
-  return <BackLayersContext.Provider value={backLayers}><ProductRemoteShell notice={entryNotice?.scope === scope && <SystemNotice error>{entryNotice.text}
+  const inboxNotices = <>
+    {clipboardLinkOffer && !inboxSheet && <SystemNotice>剪贴板里有链接：{clipboardPreview(clipboardLinkOffer)}
+      <button type="button" className="text-action" onClick={() => saveClipboardOffer(clipboardLinkOffer)}>存进收件箱</button>
+      <button type="button" className="text-action" onClick={() => { dismissClipboard(clipboardLinkOffer); setInboxSheet({ text: clipboardLinkOffer }); }}>附要求</button>
+      <button type="button" className="text-action" onClick={() => dismissClipboard(clipboardLinkOffer)}>忽略</button>
+    </SystemNotice>}
+    {inboxNotice && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}</SystemNotice>}
+  </>;
+  return <BackLayersContext.Provider value={backLayers}><ProductRemoteShell notice={<>{entryNotice?.scope === scope && <SystemNotice error>{entryNotice.text}
       {pendingEntry?.id === entryNotice.id && !pendingEntry.ready && <button type="button" className="text-action" onClick={() => setEntryRetry(value => value + 1)}>重试打开</button>}
       {(pendingEntry?.id !== entryNotice.id || pendingEntry.kind !== "share") && <button type="button" className="text-action" onClick={() => {
         setEntries(current => current.filter(entry => entry.id !== entryNotice.id)); setEntryNotice(null);
       }}>关闭提示</button>}
-    </SystemNotice>}>
+    </SystemNotice>}{inboxNotices}</>}>
     <BackLayer open={itemsOpen} close={() => setItemsOpen(false)} priority={205}><WorkItemsPage open={itemsOpen} onClose={() => setItemsOpen(false)} onNew={() => { setOpenItemUid(null); setCaptureOpen(true); }} onOpenItem={uid => { setOpenItemUid(uid); setCaptureOpen(true); }} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} /></BackLayer>
     <BackLayer open={captureOpen} close={() => { setCaptureOpen(false); setInitialDraft(undefined); }} priority={210}><CapturePanel initialDraft={initialDraft} itemUid={openItemUid} onOpenTarget={openHandoffTarget} open={captureOpen} onClose={() => { setCaptureOpen(false); setInitialDraft(undefined); }} key={`capture:${scope}:${connection.token}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></BackLayer>
     {navigation.level === "picker"
-      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings}
+      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} onOpenInbox={() => setInboxSheet({ text: "" })}
           computerSwitcher={<ComputerSwitcher manager={manager} onSelect={switchComputer} onAdd={() => { setAddingComputer(true); setSettingsOpen(true); }} />} />
       : navigation.agentId !== "codex"
         ? <React.Suspense fallback={<main className="agent-workspace"><p className="inline-loading">正在打开 Agent…</p></main>}><AgentWorkspace navigation={navigation} onNavigate={navigate} onBack={requestNavigationBack} onOpenAgents={() => navigate(agentPicker())} onOpenSettings={openComputerSettings} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={`${scope}:${navigation.agentId}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></React.Suspense>
@@ -267,7 +309,9 @@ export function App() {
         <p>{recoveredVoice.notice.message}</p>
         {recoveredVoice.notice.text && <textarea aria-label="取回的语音结果" readOnly value={recoveredVoice.notice.text} rows={4} />}
         <button type="button" className="action-button" onClick={recoveredVoice.dismiss}>关闭提示</button>
-      </section></div>, document.body)}</BackLayer></ProductRemoteShell></BackLayersContext.Provider>;
+      </section></div>, document.body)}</BackLayer>
+    {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
+      onPaste={clipboardReadSupported() ? readClipboard : undefined} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";

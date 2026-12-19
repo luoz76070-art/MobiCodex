@@ -27,4 +27,16 @@
             <extra android:name="mobicodexShortcut" android:value="voice" />
         </intent>
     </shortcut>
+    <shortcut
+        android:shortcutId="inbox"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_inbox"
+        android:shortcutShortLabel="@string/shortcut_inbox">
+        <intent
+            android:action="com.mobilecodex.app.SHORTCUT"
+            android:targetPackage="com.mobilecodex.app"
+            android:targetClass="com.mobilecodex.app.MainActivity">
+            <extra android:name="mobicodexShortcut" android:value="inbox" />
+        </intent>
+    </shortcut>
 </shortcuts>
