@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -10,7 +11,7 @@ import { build } from 'esbuild';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-inbox-entry-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet } from './apps/mobile/src/features/intake/InboxSheet'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet, InboxHistoryList } from './apps/mobile/src/features/intake/InboxSheet'; export { inboxStateLabel, inboxListFailure, inboxTime } from './apps/mobile/src/features/intake/inbox'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'inbox-entry.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')],
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'inbox-entry.cjs'));
@@ -115,4 +116,50 @@ test('native: clipboard read with peek, inbox launcher shortcut accepted by Inta
   assert.match(shortcuts, /android:shortcutId="inbox"[\s\S]*android:icon="@drawable\/ic_shortcut_inbox"[\s\S]*android:value="inbox"/);
   assert.match(await read(`${base}/res/values/strings.xml`), /<string name="shortcut_inbox">存收件箱<\/string>/);
   assert.match(await read(`${base}/res/drawable/ic_shortcut_inbox.xml`), /<vector/);
+});
+
+test('recent entries: state labels, list failures and phone-local times', () => {
+  const labels = ['pending', 'forwarded', 'processing', 'done', 'failed'].map(state => m.inboxStateLabel({ state, folder: null }));
+  assert.deepEqual(labels, ['等待处理', '已转交', '处理中', '已处理', '处理失败']);
+  assert.equal(m.inboxStateLabel({ state: 'moved', folder: 'archive' }), '已移到 archive');
+  assert.equal(m.inboxListFailure(Object.assign(new Error('Not Found'), { status: 404 })).message, '这台电脑的网关还不支持查看收件箱记录，请先更新电脑端');
+  assert.equal(m.inboxListFailure(new Error('网络断了')).message, '网络断了');
+  const now = new Date(2026, 11, 19, 10, 0);
+  assert.equal(m.inboxTime(new Date(2026, 11, 19, 8, 43).toISOString(), now), '今天 08:43');
+  assert.equal(m.inboxTime(new Date(2026, 11, 18, 21, 5).toISOString(), now), '昨天 21:05');
+  assert.equal(m.inboxTime(new Date(2026, 11, 2, 7, 0).toISOString(), now), '12月2日 07:00');
+  assert.equal(m.inboxTime(new Date(2025, 11, 31, 23, 59).toISOString(), now), '2025年12月31日 23:59');
+  assert.equal(m.inboxTime('not a date', now), '');
+});
+
+test('InboxSheet shows 最近存的 only with a loader; rows carry state, card, request and the computer\'s report', () => {
+  const sheet = props => m.renderToStaticMarkup(m.createElement(m.InboxSheet, { computer: '书房电脑', initialText: '', onSave: async () => {}, onClose() {}, ...props }));
+  assert.doesNotMatch(sheet(), /最近存的/);
+  const loading = sheet({ loadHistory: async () => [] });
+  assert.match(loading, /最近存的/); assert.match(loading, /正在读取…/); assert.match(loading, /disabled="">刷新/);
+  const now = new Date(2026, 11, 19, 10, 0), at = new Date(2026, 11, 19, 8, 43).toISOString();
+  const row = (state, extra = {}) => ({ file: `20261219T004300Z-0000000${state.length}.json`, createdAt: at, preview: 'https://example.test/a', request: null, workItemUid: null, state, folder: null, detail: null, updatedAt: at, ...extra });
+  const list = m.renderToStaticMarkup(m.createElement(m.InboxHistoryList, { now, items: [
+    row('failed', { folder: 'failed', detail: '下载失败：需要登录' }),
+    row('done', { request: '整理成笔记', workItemUid: 'u'.repeat(36), detail: '已整理成笔记：raw/示例.md' }),
+    row('pending', { preview: '' }),
+  ] }));
+  assert.match(list, /class="inbox-history-item is-failed"/);
+  assert.match(list, /今天 08:43 · <span class="inbox-history-state">处理失败<\/span>/);
+  assert.match(list, /下载失败：需要登录/);
+  assert.match(list, /已处理<\/span> · 已建事项卡/);
+  assert.match(list, /要求：整理成笔记/); assert.match(list, /已整理成笔记：raw\/示例.md/);
+  assert.match(list, /（没有文字）/);
+  const css = fsSync.readFileSync('apps/mobile/src/styles.css', 'utf8');
+  for (const rule of ['.inbox-history {', '.inbox-history-item {', '.inbox-history-item.is-failed .inbox-history-state']) assert.ok(css.includes(rule), rule);
+});
+
+test('App wiring: the sheet lists recent entries from GET /api/inbox and a save notice offers 查看', async () => {
+  const app = await read('apps/mobile/src/app/App.tsx');
+  assert.match(app, /requestGet<\{ items\?: InboxItem\[\] \}>\(buildUrl\(normalizeEndpoint\(connection\.endpoint\), "\/api\/inbox"\), connection\.token, signal\)/);
+  assert.match(app, /catch \(error\) \{ throw inboxListFailure\(error\); \}/);
+  assert.match(app, /loadHistory=\{loadInboxHistory\} focusHistory=\{inboxSheet\.history\}/);
+  assert.match(app, /error: false, view: true \}/);
+  assert.match(app, /setInboxSheet\(\{ text: "", history: true \}\); \}\}>查看<\/button>/);
+  assert.match(app, /处理进度在「选择 Agent」页右上角的收件箱里看/);
 });

@@ -12,7 +12,7 @@ import type { DeviceRegistry } from './devices.js';
 import { createEventStream } from './eventStream.js';
 import { CaptureAssetStore } from '../capture/store.js';
 import { WorkItemStore } from '../workItems/store.js';
-import { inboxLimits, inboxRequestSchema, saveToInbox } from '../inbox/inbox.js';
+import { inboxLimits, inboxListLimits, inboxRequestSchema, listInbox, saveToInbox } from '../inbox/inbox.js';
 import { bytes, captureSchema, fieldsSchema, limits, mutationSchema, stateSchema, uuid, workItemError } from '../workItems/schema.js';
 
 export function createWorkItemRoutes(context: { inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
@@ -58,6 +58,12 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
           const known = value.message && /^(inbox|work_item)_[a-z_]+$/.test(value.message);
           if (known || value.statusCode === 401) return reply.code(value.statusCode ?? 500).send({ error: known ? value.message : 'unauthorized' });
           return reply.code(500).send({ error: 'inbox_unavailable' });
+        });
+        // Recent entries and their progress, read from the inbox folder (see listInbox).
+        routes.get('/api/inbox', async request => {
+          guard(request)();
+          const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(inboxListLimits.max).optional() }).parse(request.query ?? {});
+          return { items: await listInbox(inbox.dir, limit) };
         });
         // Share inbox: one JSON file per share for local tools; an attached request also becomes a task card.
         routes.post('/api/inbox', { bodyLimit: inboxLimits.body }, async request => {

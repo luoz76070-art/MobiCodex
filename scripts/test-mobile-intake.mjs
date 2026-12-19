@@ -408,7 +408,7 @@ test('saveIntakeToInbox posts once to /api/inbox, names the computer and closes 
   await ok.save(' 照这个做 ');
   assert.equal(ok.calls.length, 1);
   assert.deepEqual(ok.calls[0].slice(0, 3), ['https://synthetic.test/api/inbox', 'synthetic', { text: m.shareText(payload()), subject: '标题', request: '照这个做' }]);
-  assert.deepEqual(ok.statuses, ['已存进「合成电脑」的收件箱，并建了一张事项卡']); assert.deepEqual(ok.done, ['share-1']);
+  assert.deepEqual(ok.statuses, ['已存进「合成电脑」的收件箱，并建了一张事项卡。处理进度在「选择 Agent」页右上角的收件箱里看']); assert.deepEqual(ok.done, ['share-1']);
   const old = inboxDriver(payload(), async () => { throw Object.assign(new Error('HTTP 404'), { status: 404 }); });
   await assert.rejects(old.save(''), /网关还不支持收件箱/); assert.deepEqual(old.done, []);
   const imagesOnly = inboxDriver(payload({ text: null, subject: null, images: [photo] }));
