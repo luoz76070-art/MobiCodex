@@ -2,7 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor
 
 export type IntakeImage = { path: string; name: string; mimeType: string; size: number };
 export type SharePayload = { id: string; text: string | null; subject: string | null; images: IntakeImage[]; skipped: number };
-export type ShortcutPayload = { target: "new-task" | "voice" | "thread"; key?: string; title?: string };
+export type ShortcutPayload = { target: "new-task" | "voice" | "thread" | "inbox"; key?: string; title?: string };
 type IntakeNative = {
   setRecentThreads(options: { threads: { key: string; title: string }[] }): Promise<void>;
   clear(options: { id?: string }): Promise<void>;

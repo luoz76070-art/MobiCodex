@@ -66,6 +66,10 @@ export function appNavigationFixture(initial = navigationModel.agentPicker(), en
     },
     saveConnectionSettings(endpoint, token) { storage.setItem('relayEndpoint', endpoint); storage.setItem('relayToken', token); },
     normalizeEndpoint: value => value, defaultSplitMode: 'auto', defaultApprovalPolicy: 'never', defaultSandboxMode: 'workspace-write',
+    // In-app inbox entries (#77): the fixture has no clipboard and never opens the inbox sheet on its own.
+    useClipboardOffer: () => ({ offer: null, dismiss() {} }), readClipboardSoon: async () => null, readClipboard: async () => null,
+    clipboardReadSupported: () => false, clipboardPreview: text => text, rememberClipboard() {}, InboxSheet: 'InboxSheet',
+    inboxTextBody: (text, request) => ({ text: text.trim(), subject: null, request: request.trim() || null }),
     useVoiceRecovery: () => ({ recovery: {}, notice: null }), useAttention(_endpoint, _token, callback) {
       notification = callback;
       hooks.useEffect(() => { if (options.coldNotification) callback(options.coldNotification); }, []);

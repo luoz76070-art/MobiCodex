@@ -62,7 +62,7 @@ public class IntakePlugin extends Plugin {
             JSObject payload = new JSObject();
             try {
                 String target = intent.getStringExtra(EXTRA_SHORTCUT);
-                if (!"new-task".equals(target) && !"voice".equals(target) && !"thread".equals(target)) return;
+                if (!"new-task".equals(target) && !"voice".equals(target) && !"thread".equals(target) && !"inbox".equals(target)) return;
                 payload.put("target", target);
                 if ("thread".equals(target)) {
                     String key = intent.getStringExtra("key");

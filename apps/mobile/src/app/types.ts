@@ -306,6 +306,8 @@ export type HotUpdateState = {
 
 export type ClipboardPlugin = {
   write(options: { string: string }): Promise<void>;
+  /** 0.4.8+ only. `peek` reports whether text is there and when it changed, without reading it (no Android "pasted" toast). */
+  read(options: { peek?: boolean }): Promise<{ text?: string | null; hasText?: boolean; timestamp?: number | null }>;
 };
 
 export type HotUpdatePlugin = {

@@ -2509,6 +2509,7 @@ input, textarea { caret-color: var(--signal); }
 .workspace-switch { min-width: 0; flex: 1; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4); border: 0; border-radius: var(--radius-12); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .workspace-switch.static { cursor: default; }
 .workspace-header { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; flex-shrink: 0; gap: var(--space-4); padding-inline: var(--space-12); }
+.workspace-header.with-inbox { grid-template-columns: 44px minmax(0, 1fr) 44px 44px 44px; }
 .workspace-header > .icon-button { width: 44px; height: 44px; flex-shrink: 0; }
 .workspace-header .workspace-switch { width: 100%; }
 .workspace-switch-arrow { flex-shrink: 0; color: var(--muted); }
