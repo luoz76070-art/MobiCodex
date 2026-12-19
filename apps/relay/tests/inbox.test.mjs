@@ -103,3 +103,80 @@ test('inbox: directory comes from inboxDir, else the gateway data directory', as
   assert.throws(() => resolveInboxDir('relative/box', '/fallback'), /INBOX_DIR_INVALID/);
   assert.equal(isInboxDir('relative'), false); assert.equal(isInboxDir('/abs'), true); assert.equal(isInboxDir('~/x'), true);
 });
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function put(dir, name, entry, folder = '') {
+  await fs.mkdir(path.join(dir, folder), { recursive: true });
+  await fs.writeFile(path.join(dir, folder, name), JSON.stringify({ schemaVersion: 1, id: `${name.slice(17, 25)}-0000-4000-8000-000000000000`, createdAt: '2026-12-19T00:43:00.000Z', computerName: '合成电脑', text: '正文', subject: null, request: null, workItemUid: null, ...entry }));
+}
+const list = (request, token, query = '') => request('GET', `/api/inbox${query}`, undefined, token);
+
+test('inbox list: unpaired callers get 401; an empty or missing inbox lists nothing', async t => {
+  const { app, request, token } = await fixture(t, defaults());
+  assert.equal((await app.inject({ method: 'GET', url: '/api/inbox' })).statusCode, 401);
+  const response = await list(request, token);
+  assert.equal(response.statusCode, 200); assert.deepEqual(response.json(), { items: [] });
+});
+
+test('inbox list: newest first with a one-line preview, the request and the card; saved entries are pending', async t => {
+  const { save, request, token } = await fixture(t, defaults());
+  const first = (await save({ text: '第一条\n https://example.test/a ' })).json();
+  await sleep(1100);
+  const second = (await save({ text: 'x'.repeat(200), request: '整理成笔记\n第二行' })).json();
+  const { items } = (await list(request, token)).json();
+  assert.deepEqual(items.map(item => item.file), [second.fileName, first.fileName]);
+  assert.equal(items[1].preview, '第一条 https://example.test/a'); assert.equal(items[1].request, null); assert.equal(items[1].workItemUid, null);
+  assert.equal(items[0].preview, `${'x'.repeat(120)}…`); assert.equal(items[0].request, '整理成笔记 第二行'); assert.equal(items[0].workItemUid, second.workItemUid);
+  for (const item of items) {
+    assert.equal(item.state, 'pending'); assert.equal(item.folder, null); assert.equal(item.detail, null);
+    assert.ok(!Number.isNaN(Date.parse(item.createdAt))); assert.ok(!Number.isNaN(Date.parse(item.updatedAt)));
+    assert.deepEqual(Object.keys(item), ['file', 'createdAt', 'preview', 'request', 'workItemUid', 'state', 'folder', 'detail', 'updatedAt']);
+  }
+});
+
+test('inbox list: the folder a local tool moved an entry to sets its state; failed shows the first line of the reason', async t => {
+  const { root, request, token } = await fixture(t, defaults());
+  const dir = path.join(root, '.mobile-codex', 'inbox');
+  await put(dir, '20261219T000001Z-00000001.json', {}, 'forwarded');
+  await put(dir, '20261219T000002Z-00000002.json', {}, 'done');
+  await put(dir, '20261219T000003Z-00000003.json', {}, 'processed');
+  await put(dir, '20261219T000004Z-00000004.json', {}, 'failed');
+  await fs.writeFile(path.join(dir, 'failed', '20261219T000004Z-00000004.error.txt'), '\n下载失败：需要登录\n第二行细节');
+  await put(dir, '20261219T000005Z-00000005.json', {}, 'failed');
+  await put(dir, '20261219T000006Z-00000006.json', {}, 'archive');
+  await put(dir, '20261219T000007Z-00000007.json', {}, '.hidden');
+  await put(dir, 'notes.json', {});
+  await fs.writeFile(path.join(dir, '20261219T000008Z-00000008.json'), '{broken');
+  const { items } = (await list(request, token)).json();
+  const states = Object.fromEntries(items.map(item => [item.file.slice(17, 25), [item.state, item.folder, item.detail]]));
+  assert.deepEqual(states, {
+    '00000008': ['pending', null, null], '00000006': ['moved', 'archive', null], '00000005': ['failed', 'failed', null],
+    '00000004': ['failed', 'failed', '下载失败：需要登录'], '00000003': ['done', 'processed', null], '00000002': ['done', 'done', null], '00000001': ['forwarded', 'forwarded', null],
+  });
+  assert.equal(items[0].preview, ''); assert.equal(items[0].createdAt, '2026-12-19T00:00:08.000Z');
+  assert.equal((await list(request, token, '?limit=2')).json().items.length, 2);
+  assert.equal((await list(request, token, '?limit=0')).statusCode, 400);
+  assert.equal((await list(request, token, '?limit=51')).statusCode, 400);
+});
+
+test('inbox list: a progress report counts only while it is newer than the entry\'s last move', async t => {
+  const { root, request, token } = await fixture(t, defaults());
+  const dir = path.join(root, '.mobile-codex', 'inbox'), name = '20261219T004300Z-75751826.json';
+  await put(dir, name, { request: '附的要求' }, 'forwarded');
+  await fs.mkdir(path.join(dir, '.status'), { recursive: true });
+  await sleep(20);
+  await fs.writeFile(path.join(dir, '.status', name), JSON.stringify({ state: 'done', detail: '已整理成笔记：raw/示例.md\n多余', extra: 1 }));
+  let [item] = (await list(request, token)).json().items;
+  assert.deepEqual([item.state, item.folder, item.detail], ['done', 'forwarded', '已整理成笔记：raw/示例.md 多余']);
+  await sleep(20);
+  await fs.rename(path.join(dir, 'forwarded', name), path.join(dir, name));
+  [item] = (await list(request, token)).json().items;
+  assert.deepEqual([item.state, item.folder, item.detail], ['pending', null, null]);
+  await sleep(20);
+  await fs.writeFile(path.join(dir, '.status', name), JSON.stringify({ state: 'shipped' }));
+  [item] = (await list(request, token)).json().items;
+  assert.equal(item.state, 'pending');
+  await fs.writeFile(path.join(dir, '.status', name), JSON.stringify({ state: 'processing', detail: null }));
+  [item] = (await list(request, token)).json().items;
+  assert.deepEqual([item.state, item.detail], ['processing', null]);
+});

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -85,4 +86,88 @@ export async function saveToInbox(dir: string, input: InboxRequest, deps: {
     throw error;
   }
   return { id, fileName, workItemUid };
+}
+
+/**
+ * `GET /api/inbox`: recent entries and how far local tools got with them, so the phone can show where a share went.
+ * State comes from where the file is now — still in the inbox (`pending`), or in a subfolder a local tool moved it to
+ * (`forwarded/`, `done/` or `processed/`, `failed/` with the reason in `<name>.error.txt`; any other folder is `moved`).
+ * A local tool may also report progress in `.status/<file name>` as `{ "state": ..., "detail": ... }`; it counts only
+ * while it is newer than the entry's last move, so a stale report never hides a retry.
+ */
+export const inboxStates = ['pending', 'forwarded', 'processing', 'done', 'failed', 'moved'] as const;
+export type InboxState = typeof inboxStates[number];
+export type InboxListItem = {
+  file: string; createdAt: string; preview: string; request: string | null; workItemUid: string | null;
+  state: InboxState; folder: string | null; detail: string | null; updatedAt: string;
+};
+export const inboxListLimits = { default: 20, max: 50, preview: 120, request: 80, detail: 300, report: 4 * 1024 } as const;
+
+const ENTRY_FILE = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/;
+const FOLDER_STATES: Record<string, InboxState> = { forwarded: 'forwarded', done: 'done', processed: 'done', failed: 'failed' };
+const reportSchema = z.object({ state: z.enum(['pending', 'forwarded', 'processing', 'done', 'failed']), detail: z.string().nullable().optional() });
+
+function oneLine(value: unknown, max: number) {
+  if (typeof value !== 'string') return '';
+  const chars = [...value.replace(/\s+/g, ' ').trim()].filter(char => char >= ' ' && char !== '\u007f');
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('');
+}
+
+async function readSmall(file: string, max: number) {
+  // Reports and reasons are written by local tools; never follow a symlink out of the inbox.
+  const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
+  if (!handle) return null;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return null;
+    const buffer = Buffer.alloc(Math.min(info.size, max));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return { text: buffer.subarray(0, bytesRead).toString('utf8'), whole: info.size <= max, ctimeMs: info.ctimeMs, mtimeMs: info.mtimeMs };
+  } finally { await handle.close(); }
+}
+
+async function entryFiles(dir: string) {
+  const found = new Map<string, string | null>();
+  const top = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const item of top) if (item.isFile() && ENTRY_FILE.test(item.name)) found.set(item.name, null);
+  for (const item of top) {
+    if (!item.isDirectory() || item.name.startsWith('.')) continue;
+    for (const inner of await fs.readdir(path.join(dir, item.name), { withFileTypes: true }).catch(() => [])) {
+      if (inner.isFile() && ENTRY_FILE.test(inner.name) && !found.has(inner.name)) found.set(inner.name, item.name);
+    }
+  }
+  return found;
+}
+
+export async function listInbox(dir: string, limit: number = inboxListLimits.default): Promise<InboxListItem[]> {
+  const found = await entryFiles(dir);
+  const names = [...found.keys()].sort().reverse().slice(0, Math.max(1, Math.min(limit, inboxListLimits.max)));
+  const items = await Promise.all(names.map(async (name): Promise<InboxListItem | null> => {
+    const folder = found.get(name) ?? null, stem = name.slice(0, -'.json'.length);
+    const raw = await readSmall(path.join(dir, folder ?? '', name), inboxLimits.body * 2);
+    if (!raw) return null;
+    let entry: Partial<InboxEntry> = {};
+    try { if (raw.whole) entry = JSON.parse(raw.text) as Partial<InboxEntry>; } catch { /* unreadable entries still show their state */ }
+    let state: InboxState = folder ? FOLDER_STATES[folder] ?? 'moved' : 'pending', detail: string | null = null, updated = raw.ctimeMs;
+    if (state === 'failed' && folder) {
+      for (const reason of [`${stem}.error.txt`, `${name}.error.txt`]) {
+        const text = await readSmall(path.join(dir, folder, reason), 2048);
+        if (text) { detail = oneLine(text.text.split('\n').find(line => line.trim()) ?? '', inboxListLimits.detail) || null; break; }
+      }
+    }
+    const report = await readSmall(path.join(dir, '.status', name), inboxListLimits.report);
+    if (report?.whole && report.mtimeMs >= raw.ctimeMs) {
+      try {
+        const parsed = reportSchema.parse(JSON.parse(report.text));
+        state = parsed.state; detail = oneLine(parsed.detail ?? '', inboxListLimits.detail) || null; updated = report.mtimeMs;
+      } catch { /* ignore malformed reports */ }
+    }
+    const createdAt = typeof entry.createdAt === 'string' && !Number.isNaN(Date.parse(entry.createdAt)) ? new Date(entry.createdAt).toISOString()
+      : `${stem.slice(0, 4)}-${stem.slice(4, 6)}-${stem.slice(6, 8)}T${stem.slice(9, 11)}:${stem.slice(11, 13)}:${stem.slice(13, 15)}.000Z`;
+    return {
+      file: name, createdAt, preview: oneLine(entry.text, inboxListLimits.preview), request: oneLine(entry.request, inboxListLimits.request) || null,
+      workItemUid: typeof entry.workItemUid === 'string' ? entry.workItemUid : null, state, folder, detail, updatedAt: new Date(updated).toISOString(),
+    };
+  }));
+  return items.filter((item): item is InboxListItem => item !== null);
 }

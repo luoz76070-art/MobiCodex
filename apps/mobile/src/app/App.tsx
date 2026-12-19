@@ -19,7 +19,7 @@ import { CapturePanel } from '../features/capture/CapturePanel';
 import { Intake, intakeAvailable, shareFiles, shareText, type SharePayload, type ShortcutPayload } from '../features/intake/plugin';
 import { useIntake } from '../features/intake/useIntake';
 import { ShareSheet, type ShareAction } from '../features/intake/ShareSheet';
-import { inboxBody, inboxFailure, inboxSavedMessage, type InboxSaved } from '../features/intake/inbox';
+import { inboxBody, inboxFailure, inboxListFailure, inboxSavedMessage, type InboxItem, type InboxSaved } from '../features/intake/inbox';
 import { InboxSheet } from '../features/intake/InboxSheet';
 import { clipboardPreview, inboxTextBody, rememberClipboard } from '../features/intake/inboxEntry';
 import { readClipboardSoon, useClipboardOffer } from '../features/intake/useClipboardOffer';
@@ -104,8 +104,8 @@ export function App() {
   const handoffTarget = openedTarget?.scope === scope ? openedTarget.target : null;
   const targetOpened = useCallback(() => setOpenedTarget(null), []);
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [inboxSheet, setInboxSheet] = useState<{ text: string } | null>(null);
-  const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const [inboxSheet, setInboxSheet] = useState<{ text: string; history?: boolean } | null>(null);
+  const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean; view?: boolean } | null>(null);
 
   // App-wide, not per page: since #42 a cold start opens the Agent picker, and a UI update that never
   // confirms itself here is rolled back by the native side on the next launch.
@@ -236,7 +236,7 @@ export function App() {
   const { offer: clipboardLinkOffer, dismiss: dismissClipboard } = useClipboardOffer(Boolean(connection.token) && !inboxSheet);
   useEffect(() => {
     if (!inboxNotice) return;
-    const timer = window.setTimeout(() => setInboxNotice(null), inboxNotice.error ? 8000 : 5000);
+    const timer = window.setTimeout(() => setInboxNotice(null), inboxNotice.error || inboxNotice.view ? 8000 : 5000);
     return () => window.clearTimeout(timer);
   }, [inboxNotice]);
   const saveInbox = useCallback(async (text: string, request: string, signal: AbortSignal) => {
@@ -248,7 +248,11 @@ export function App() {
     signal.throwIfAborted();
     rememberClipboard(window.localStorage, body.text);
     setInboxSheet(null);
-    setInboxNotice({ text: inboxSavedMessage(profileDisplayName(connection), saved), error: false });
+    setInboxNotice({ text: inboxSavedMessage(profileDisplayName(connection), saved), error: false, view: true });
+  }, [connection]);
+  const loadInboxHistory = useCallback(async (signal: AbortSignal) => {
+    try { return (await requestGet<{ items?: InboxItem[] }>(buildUrl(normalizeEndpoint(connection.endpoint), "/api/inbox"), connection.token, signal)).items ?? []; }
+    catch (error) { throw inboxListFailure(error); }
   }, [connection]);
   const saveClipboardOffer = useCallback((text: string) => {
     dismissClipboard(text);
@@ -286,7 +290,9 @@ export function App() {
       <button type="button" className="text-action" onClick={() => { dismissClipboard(clipboardLinkOffer); setInboxSheet({ text: clipboardLinkOffer }); }}>附要求</button>
       <button type="button" className="text-action" onClick={() => dismissClipboard(clipboardLinkOffer)}>忽略</button>
     </SystemNotice>}
-    {inboxNotice && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}</SystemNotice>}
+    {inboxNotice && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}
+      {inboxNotice.view && <button type="button" className="text-action" onClick={() => { setInboxNotice(null); setInboxSheet({ text: "", history: true }); }}>查看</button>}
+    </SystemNotice>}
   </>;
   return <BackLayersContext.Provider value={backLayers}><ProductRemoteShell notice={<>{entryNotice?.scope === scope && <SystemNotice error>{entryNotice.text}
       {pendingEntry?.id === entryNotice.id && !pendingEntry.ready && <button type="button" className="text-action" onClick={() => setEntryRetry(value => value + 1)}>重试打开</button>}
@@ -311,7 +317,7 @@ export function App() {
         <button type="button" className="action-button" onClick={recoveredVoice.dismiss}>关闭提示</button>
       </section></div>, document.body)}</BackLayer>
     {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
-      onPaste={clipboardReadSupported() ? readClipboard : undefined} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
+      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";
@@ -1244,7 +1250,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
     try { saved = await requestPost<InboxSaved>(buildUrl(endpoint, "/api/inbox"), token, body, signal); }
     catch (error) { throw inboxFailure(error); }
     signal.throwIfAborted(); scopeAbortRef.current.signal.throwIfAborted();
-    setStatus(inboxSavedMessage(profileDisplayName(connection), saved));
+    setStatus(`${inboxSavedMessage(profileDisplayName(connection), saved)}。处理进度在「选择 Agent」页右上角的收件箱里看`);
     onShareDone(payload.id);
   }
 

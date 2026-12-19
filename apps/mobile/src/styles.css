@@ -2596,3 +2596,11 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .intake-inbox { display: grid; gap: var(--space-8); }
 .intake-request { display: grid; gap: var(--space-4); color: var(--muted); }
 .intake-request textarea { width: 100%; box-sizing: border-box; padding: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--panel); color: var(--text); font: inherit; resize: vertical; }
+.inbox-history { display: grid; gap: var(--space-8); padding-top: var(--space-12); border-top: 1px solid var(--hairline); scroll-margin-top: var(--space-12); }
+.inbox-history-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.inbox-history-list { display: grid; gap: var(--space-8); margin: 0; padding: 0; list-style: none; }
+.inbox-history-item { display: grid; gap: var(--space-4); min-width: 0; padding: var(--space-8) var(--space-12); border: 1px solid var(--border); border-radius: var(--radius-12); background: var(--panel); }
+.inbox-history-text { color: var(--text); overflow-wrap: anywhere; }
+.inbox-history-meta, .inbox-history-note { color: var(--muted); font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.inbox-history-item.is-done .inbox-history-state { color: var(--ok); }
+.inbox-history-item.is-failed .inbox-history-state { color: var(--danger); }
