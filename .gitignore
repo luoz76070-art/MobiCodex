@@ -49,3 +49,5 @@ Thumbs.db
 
 # Local device credential hashes
 .mobile-codex/
+# Written next to an installed DeepSeek plugin by this computer's own checks
+plugins/mobile-deepseek/verified.local.json

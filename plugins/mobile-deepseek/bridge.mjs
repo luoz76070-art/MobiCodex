@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 // Builds that passed the official isolated checks (scripts/check-deepseek-*.mjs).
-export const verifiedHarnessVersions = Object.freeze(['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5']);
+export const verifiedHarnessVersions = Object.freeze(['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.4']);
 // engines.dsh admits every build from the oldest verified one on, so a DeepSeek update never unloads the plugin.
 // A newer build runs unverified (core seams still checked below) until the isolated checks pass on this computer.
 export const oldestSupportedHarness = '0.2.1-rc.2';

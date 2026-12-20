@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { satisfiesRange } from "./hostVersions.js";
+import { compareVersions, parseVersion, satisfiesRange } from "./hostVersions.js";
 
 export type DeepSeekHostPaths = { app: string; profile: string };
 export type DeepSeekInstall = { harness: string | null; plugin: { version: string; range: string | null } | null };
@@ -42,11 +42,16 @@ export function deepSeekUnreachableMessage({ harness, plugin }: DeepSeekInstall)
   return "连不上电脑上的 DeepSeek。请确认 DeepSeek Harness 已打开，并启用了 Mobile Codex 插件。";
 }
 
-export function deepSeekIncompatibleMessage(version: string, missing: readonly string[]) {
-  const shown = versionText(version) ?? "未知版本";
-  return missing.length
-    ? `电脑上的 DeepSeek ${shown} 改了插件依赖的内部接口（${missing.join("、")}），插件已暂停以免误操作，需要等 MobiCodex 更新。`
-    : `电脑上的 DeepSeek ${shown} 不在插件支持的范围（0.2.x），插件已暂停，需要等 MobiCodex 更新。`;
+/** The oldest dsh build the plugin serves; newer ones run unverified until this computer's checks pass (plugin 0.4.0). */
+const oldestSupportedHarness = parseVersion("0.2.1-rc.2")!;
+
+export function deepSeekIncompatibleMessage(version: string, missing: readonly string[], blocked = false) {
+  const shown = versionText(version) ?? "未知版本", parsed = parseVersion(version);
+  if (blocked) return `电脑上的 DeepSeek ${shown} 没通过 MobiCodex 的自动检查，插件已暂停以免误操作；修好后会自动恢复。`;
+  if (missing.length) return `电脑上的 DeepSeek ${shown} 改了插件依赖的内部接口（${missing.join("、")}），插件已暂停以免误操作，需要等 MobiCodex 更新。`;
+  return parsed && compareVersions(parsed, oldestSupportedHarness) < 0
+    ? `电脑上的 DeepSeek ${shown} 比插件支持的最早版本还旧，请先在电脑上更新 DeepSeek。`
+    : `插件认不出电脑上的 DeepSeek 版本（${shown}），已暂停，需要等 MobiCodex 更新。`;
 }
 
 export function deepSeekUnverifiedNotice(version: string, interactions: boolean) {

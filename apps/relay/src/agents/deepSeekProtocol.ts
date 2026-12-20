@@ -19,10 +19,11 @@ export type DeepSeekConfig = z.infer<typeof deepSeekConfigSchema>;
 export const deepSeekSessionId = z.string().uuid();
 export const deepSeekActivity = z.object({ running: z.number().int().nonnegative() });
 const session = z.object({ id: deepSeekSessionId, title: z.string().max(256), directory: z.string().max(4096), updatedAt: z.string().datetime() });
-// The plugin decides which dsh builds it serves (#62): verified ones passed the isolated checks, others on the same line
-// run unverified, and a build missing a core seam answers only /info with compatible:false. Older plugins omit both flags.
+// The plugin decides which dsh builds it serves (#62): verified ones passed the isolated checks, newer ones run unverified,
+// and a build missing a core seam, older than supported or blocked by this computer's own checks (plugin 0.4.0+) answers
+// only /info with compatible:false. Older plugins omit these flags.
 export const deepSeekInfo = z.object({ protocol: z.literal(1), harnessVersion: z.string().max(64).regex(/^[0-9A-Za-z.+-]*$/u),
-  verified: z.boolean().optional(), compatible: z.boolean().optional(), missing: z.array(z.string().max(128).regex(/^[A-Za-z0-9._-]+$/u)).max(32).optional(),
+  verified: z.boolean().optional(), compatible: z.boolean().optional(), blocked: z.boolean().optional(), missing: z.array(z.string().max(128).regex(/^[A-Za-z0-9._-]+$/u)).max(32).optional(),
   messagePhases: z.boolean().optional(), toolMessages: z.literal(1).optional(), interactions: z.boolean().optional(), scope: z.literal("all").optional(), history: z.boolean().optional() })
   .refine(info => info.compatible === false || parseVersion(info.harnessVersion) !== null);
 export const deepSeekSessions = z.object({ sessions: z.array(session).max(128), cursor: z.string().uuid().nullable() });

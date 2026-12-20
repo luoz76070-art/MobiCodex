@@ -17,7 +17,7 @@ export class DeepSeekAdapter implements AgentAdapter, SessionAdapter {
   private interactionLocks = new Map<string, "submitted" | "uncertain">();
   private interactionsAvailable = false;
   private probing: Promise<AgentStatus> | null = null;
-  private harness: { version: string; verified: boolean; missing: string[] } | null = null;
+  private harness: { version: string; verified: boolean; missing: string[]; blocked: boolean } | null = null;
   constructor(private readonly client: DeepSeekClient, private readonly hostPaths: DeepSeekHostPaths | null = defaultDeepSeekHostPaths()) {}
   validSessionId(id: string) { return deepSeekSessionId.safeParse(id).success; }
   snapshot() { return structuredClone(this.state); }
@@ -43,7 +43,7 @@ export class DeepSeekAdapter implements AgentAdapter, SessionAdapter {
     }, async error => {
       const errorCode: string = error.code ?? "DEEPSEEK_CONNECTION_FAILED";
       // Says why on the phone: a DeepSeek update the installed plugin refuses, a changed host seam, or a closed app.
-      const errorMessage = errorCode === "DEEPSEEK_HOST_INCOMPATIBLE" && this.harness ? deepSeekIncompatibleMessage(this.harness.version, this.harness.missing)
+      const errorMessage = errorCode === "DEEPSEEK_HOST_INCOMPATIBLE" && this.harness ? deepSeekIncompatibleMessage(this.harness.version, this.harness.missing, this.harness.blocked)
         : errorCode === "DEEPSEEK_CONNECTION_FAILED" ? deepSeekUnreachableMessage(await readDeepSeekInstall(this.hostPaths).catch(() => ({ harness: null, plugin: null }))) : null;
       if (!this.stopped) this.state = { ...this.state, state: "failed", capabilities: { ...capabilities }, errorCode, errorMessage, notice: null, checkedAt: new Date().toISOString() };
       return this.snapshot();
@@ -53,7 +53,7 @@ export class DeepSeekAdapter implements AgentAdapter, SessionAdapter {
   private async verify() {
     if (this.stopped) throw agentError("DEEPSEEK_STOPPED", 503);
     const info = await this.client.json("/info", deepSeekInfo);
-    this.harness = { version: info.harnessVersion, verified: info.verified !== false, missing: info.missing ?? [] };
+    this.harness = { version: info.harnessVersion, verified: info.verified !== false, missing: info.missing ?? [], blocked: info.blocked === true };
     if (info.compatible === false) throw agentError("DEEPSEEK_HOST_INCOMPATIBLE", 503);
     if (this.client.config.scope === "all" && (info.scope !== "all" || info.history !== true)) throw agentError("DEEPSEEK_SCOPE_UNAVAILABLE", 409);
     this.interactionsAvailable = info.interactions === true;
