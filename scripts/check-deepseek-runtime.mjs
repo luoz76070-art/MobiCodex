@@ -17,14 +17,15 @@ if (!runtime || !path.isAbsolute(runtime) || process.argv.length !== 3) {
 const modules = path.join(runtime, 'node_modules');
 async function manifest(name) { return JSON.parse(await fs.readFile(path.join(modules, name, 'package.json'), 'utf8')); }
 const version = (await manifest('@deepseek-ai/dsh')).version;
-assert.ok(harnessSupport(version), 'Unsupported isolated runtime');
-for (const name of ['dsh', 'dsh-app-boot', 'dsh-agent', 'dsh-agent-loop', 'dsh-session', 'dsh-session-query', 'dsh-llm', 'dsh-agent-loop-testkit']) {
+const support = harnessSupport(version);
+assert.ok(support, 'Unsupported isolated runtime');
+// 0.3 moved ctx.sessions (SessionStore, Session) out of dsh-session into dsh-session-store.
+const sessionStorePackage = await fs.access(path.join(modules, '@deepseek-ai/dsh-session-store/package.json')).then(() => 'dsh-session-store', () => 'dsh-session');
+for (const name of new Set(['dsh', 'dsh-app-boot', 'dsh-agent', 'dsh-agent-loop', 'dsh-session', sessionStorePackage, 'dsh-session-query', 'dsh-llm', 'dsh-agent-loop-testkit'])) {
   assert.equal((await manifest(`@deepseek-ai/${name}`)).version, version, `Unexpected official ${name} version`);
 }
 const cordisVersion = (await manifest('@deepseek-ai/cordis')).version;
 const load = name => import(pathToFileURL(path.join(modules, '@deepseek-ai', name, 'lib/index.js')).href);
-// 0.3 moved ctx.sessions (SessionStore, Session) out of dsh-session into dsh-session-store.
-const sessionStorePackage = await fs.access(path.join(path.join(modules, '@deepseek-ai'), 'dsh-session-store', 'package.json')).then(() => 'dsh-session-store', () => 'dsh-session');
 const [{ Context }, { default: Loader }, boot, { AgentRegistry, emitAgentEvent }, { SessionStore }, { default: SessionQuery }, { default: Projections }, { createUserMessage, LlmAdapter }, testkit] = await Promise.all([
   load('cordis'), load('cordis-plugin-loader'), load('dsh-app-boot'), load('dsh-agent'), load(sessionStorePackage), load('dsh-session-query'), load('dsh-session-projection'), load('dsh-llm'), load('dsh-agent-loop-testkit'),
 ]);
@@ -83,9 +84,9 @@ try {
   assert.equal(entries.length, 1);
   assert.equal(entries[0].name, 'dsh-mobile-codex');
   checks.bundleComposition = true;
-  const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'ELECTRON_RUN_AS_NODE'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
+  const env = Object.fromEntries(['PATH', 'TMPDIR', 'LANG', 'ELECTRON_RUN_AS_NODE'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
   const dump = spawnSync(process.execPath, [anchor, '--profile', 'mobile-codex-isolation', '--dump-config'], {
-    cwd: sandbox, env: { ...env, DSH_HOME: dshHome }, encoding: 'utf8', timeout: 15000,
+    cwd: sandbox, env: { ...env, HOME: sandbox, DSH_HOME: dshHome }, encoding: 'utf8', timeout: 15000,
   });
   assert.equal(dump.status, 0, dump.stderr);
   assert.match(dump.stdout, /name: dsh-mobile-codex/u);
@@ -107,6 +108,7 @@ try {
   assert.equal(entry.fiber.state, pendingState);
   checks.waitsForServices = true;
 
+  if (testkit.MemorySessionDataService) await ctx.plugin(testkit.MemorySessionDataService).await();
   await ctx.plugin(Projections).await();
   const sessions = ctx.plugin(SessionStore);
   const agents = ctx.plugin(AgentRegistry);
@@ -121,13 +123,17 @@ try {
     assert.equal(response.status, 200);
     return response.json();
   }
-  assert.deepEqual(await json('/info'), { protocol: 1, harnessVersion: version, verified: true, compatible: true, messagePhases: true, toolMessages: 1, interactions: false });
+  const expectedInfo = { protocol: 1, harnessVersion: version, verified: support === 'verified', compatible: true, messagePhases: true, toolMessages: 1, interactions: false };
+  assert.deepEqual(await json('/info'), expectedInfo);
   assert.deepEqual((await json('/sessions')).sessions, []);
   checks.officialLoaderActive = true;
 
   // Official in-memory registry/session/query; only the driving handle is synthetic.
   // No Agent factory, persistence provider, model or user session is involved.
-  const session = ctx.sessions.create('mobile-runtime-synthetic', { meta: { cwd: sandbox } });
+  const sessionId = 'mobile-runtime-synthetic', meta = { cwd: sandbox };
+  const session = testkit.createLiveSession
+    ? await testkit.createLiveSession(ctx, { id: sessionId, meta })
+    : ctx.sessions.create(sessionId, { meta });
   let sends = 0, driveError;
   const handle = {
     id: session.id, session, status: 'idle',
@@ -183,7 +189,7 @@ try {
   await replacement.await();
   await entry.fiber.await();
   assert.equal(entry.fiber.state, activeState);
-  assert.deepEqual(await json('/info'), { protocol: 1, harnessVersion: version, verified: true, compatible: true, messagePhases: true, toolMessages: 1, interactions: false });
+  assert.deepEqual(await json('/info'), expectedInfo);
   await loader.dispose();
   await assert.rejects(fetch(`${base}/info`, { signal: AbortSignal.timeout(2000) }));
   checks.reloadAndAsyncUnload = true;

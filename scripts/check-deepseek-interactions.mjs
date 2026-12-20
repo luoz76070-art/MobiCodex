@@ -9,13 +9,17 @@ import { createDeepSeekBridge, harnessSupport } from '../plugins/mobile-deepseek
 // Explicit, isolated official-service verification. No user profile, provider or model.
 const runtime = process.argv[2];
 if (!runtime || !path.isAbsolute(runtime) || process.argv.length !== 3) throw new Error('Usage: node scripts/check-deepseek-interactions.mjs <absolute-isolated-runtime-directory>');
-const version = JSON.parse(await fs.readFile(path.join(runtime, 'node_modules/@deepseek-ai/dsh-llm/package.json'), 'utf8')).version;
+const packages = path.join(runtime, 'node_modules/@deepseek-ai');
+async function packageVersion(name) { return JSON.parse(await fs.readFile(path.join(packages, name, 'package.json'), 'utf8')).version; }
+const version = await packageVersion('dsh-llm');
 assert.ok(harnessSupport(version), 'Unsupported isolated runtime');
-const load = name => import(pathToFileURL(path.join(runtime, 'node_modules/@deepseek-ai', name, 'lib/index.js')).href);
+const load = name => import(pathToFileURL(path.join(packages, name, 'lib/index.js')).href);
 // 0.3 moved ctx.sessions (SessionStore, Session) out of dsh-session into dsh-session-store.
-const sessionStorePackage = await fs.access(path.join(path.join(runtime, 'node_modules/@deepseek-ai'), 'dsh-session-store', 'package.json')).then(() => 'dsh-session-store', () => 'dsh-session');
-for (const name of ['dsh-api-gateway', 'dsh-user-approval', 'dsh-user-questions', 'dsh-session']) {
-  assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'node_modules/@deepseek-ai', name, 'package.json'), 'utf8')).version, version);
+const sessionStorePackage = await fs.access(path.join(packages, 'dsh-session-store/package.json')).then(() => 'dsh-session-store', () => 'dsh-session');
+const usesSessionData = sessionStorePackage === 'dsh-session-store';
+for (const name of ['dsh-api-gateway', 'dsh-user-approval', 'dsh-user-questions', 'dsh-session',
+  ...(usesSessionData ? [sessionStorePackage, 'dsh-agent-loop-testkit'] : [])]) {
+  assert.equal(await packageVersion(name), version);
 }
 const [{ Context, symbols }, { TypertGatewayService }, { ApprovalService }, { UserQuestionService }, { SessionStore }, { AgentRegistry }, { default: SessionQuery }, { default: Projections }, { createUserMessage, createToolResultMessage }] = await Promise.all([
   load('cordis'), load('dsh-api-gateway'), load('dsh-user-approval'), load('dsh-user-questions'), load(sessionStorePackage), load('dsh-agent'), load('dsh-session-query'), load('dsh-session-projection'), load('dsh-llm'),
@@ -24,6 +28,8 @@ const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-dsh-interactio
 const ctx = new Context(), checks = {};
 let bridge, reader, controller;
 try {
+  const testkit = usesSessionData ? await load('dsh-agent-loop-testkit') : undefined;
+  if (testkit) await ctx.plugin(testkit.MemorySessionDataService).await();
   const fibers = [ctx.plugin(SessionStore), ctx.plugin(AgentRegistry), ctx.plugin(SessionQuery), ctx.plugin(Projections), ctx.plugin(ApprovalService, { policy: 'ask' }), ctx.plugin(UserQuestionService)];
   await Promise.all(fibers.map(fiber => fiber.await()));
   // Original official gateway algorithms; omit physical WebSocket/Peer transport.
@@ -32,7 +38,8 @@ try {
   Object.defineProperty(host, symbols.tracker, { value: { associate: 'typertGateway', property: 'ctx' } });
   ctx.reflect.provide('typertGateway', host);
   assert.notEqual(ctx.get('typertGateway'), ctx.get('typertGateway')); // Official scoped service proxies are recreated per read.
-  const session = ctx.sessions.create('synthetic-interaction', { meta: { cwd: directory } });
+  const sessionId = 'synthetic-interaction', meta = { cwd: directory };
+  const session = testkit ? await testkit.createLiveSession(ctx, { id: sessionId, meta }) : ctx.sessions.create(sessionId, { meta });
   const agent = { id: session.id, session, ctx, status: 'running', inbox: { nextStep: [], nextTurn: [] },
     steer(message) { this.inbox.nextStep.push(message); }, followup() { assert.fail('no model task'); }, cancel() { assert.fail('no task interruption'); } };
   await ctx.agents.register(agent);
@@ -103,17 +110,24 @@ try {
   assert.equal((await json(`/sessions/${id}/permissions/${ptc.permissions[0].id}/respond`, { ...input(ptc), decision: 'once' })).body.delivery, 'confirmed');
   assert.equal(await ptcApproval, 'allowed-once'); checks.officialPtcApproval = true;
 
+  // Approval intent changed from a single persistent grant to a pair of remembered decisions.
+  const questionTypes = await fs.readFile(path.join(packages, 'dsh-user-questions/lib/types/types.d.ts'), 'utf8');
+  const remembersDecisions = /\bremember\?:\s*\{\s*approve:\s*string;\s*reject:\s*string;/u.test(questionTypes);
+  const approvalOptions = ['允许一次', '拒绝', '始终允许'];
+  if (remembersDecisions) approvalOptions.push('始终拒绝');
   const unsupportedAbort = new AbortController();
   const unsupported = ctx.userQuestions.ask({ agent, signal: unsupportedAbort.signal, questions: [{
-    id: 'approval-intent', question: '是否允许？', detail: '完整权限范围', options: [{ label: '允许一次' }, { label: '拒绝' }, { label: '始终允许' }],
-    intent: { kind: 'approval', approve: '允许一次', reject: '拒绝', always: '始终允许', subject: { name: 'Synthetic tool' }, display: { question: { en: 'Allow?', zh: '是否允许？' } } },
+    id: 'approval-intent', question: '是否允许？', detail: '完整权限范围', options: approvalOptions.map(label => ({ label })),
+    intent: { kind: 'approval', approve: '允许一次', reject: '拒绝',
+      ...(remembersDecisions ? { remember: { approve: '始终允许', reject: '始终拒绝' } } : { always: '始终允许' }),
+      subject: { name: 'Synthetic tool' }, display: { question: { en: 'Allow?', zh: '是否允许？' } } },
   }] }).then(value => ({ value }), error => ({ error }));
   const unsupportedCard = await next(value => value.questions.some(item => item.unavailableReason));
   const unavailable = unsupportedCard.questions.find(item => item.unavailableReason);
   assert.deepEqual(unavailable.questions[0].options, []); assert.equal(unavailable.questions[0].custom, false);
   const unsupportedPending = [...host.pendingRemoteEvents.values()].find(item => item.source.request.questions?.[0].id === 'approval-intent');
   assert.ok(unsupportedPending);
-  for (const answer of ['允许一次', '拒绝', '始终允许']) {
+  for (const answer of approvalOptions) {
     assert.equal((await json(`/sessions/${id}/questions/${unavailable.id}/respond`, { ...input(unsupportedCard), answers: [[answer]] })).status, 400);
     assert.equal(host.pendingRemoteEvents.get(unsupportedPending.id), unsupportedPending);
   }
@@ -167,6 +181,8 @@ try {
   finally { events[Symbol.dispose](); }
   assert.equal(host.pendingRemoteEvents.size, 0); checks.noPendingLeak = true;
   console.log(JSON.stringify({ version, checks, externalModelRequests: 0, userProfilesChanged: false, actualUserApprovalPerformed: false }, null, 2));
+} catch (error) {
+  throw new Error(`Interaction check failed after: ${Object.keys(checks).join(', ') || 'setup'}`, { cause: error });
 } finally {
   controller?.abort(); await reader?.cancel().catch(() => {}); await bridge?.stop(); await ctx.fiber.dispose(); await fs.rm(directory, { recursive: true, force: true });
 }
