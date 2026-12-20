@@ -1,6 +1,6 @@
 # Mobile Codex for DeepSeek Harness
 
-DeepSeek **官方** `dsh` 原进程 Cordis bundle。插件0.3.0支持 0.2 线（`>=0.2.1-rc.2 <0.3.0-0`），其中 `0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.3`、`0.2.2-rc.5` 已跑过官方隔离检查；其他 0.2.x 按“未验证”运行，启动时逐项核对核心接口，见[版本范围与逐项核对](#版本范围与逐项核对插件03062)。不因版本号相同就假定内部接口一致。官方安装器/profile使用engines版本门，不通过SDK或新CLI代替原线程。
+DeepSeek **官方** `dsh` 原进程 Cordis bundle。插件0.4.0支持 0.2.1-rc.2 及以后的所有版本（`>=0.2.1-rc.2`，不设上限），其中 `0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.4` 已跑过官方隔离检查；其他版本按“未验证”运行，启动时逐项核对核心接口，见[自动跟随 DeepSeek 更新](#自动跟随-deepseek-更新插件040)。不因版本号相同就假定内部接口一致。官方安装器/profile使用engines版本门，不通过SDK或新CLI代替原线程。
 
 插件0.2.3将原生失败轮次显示为“DeepSeek Harness 运行提示”，包括模型暂不可用、请求被拒绝、网络连接失败等固定说明。实时与历史共用投影，重开不重复，不输出原始服务端错误或凭证；失败不标记为成功终稿，也不自动重发。沿用APK36现有消息协议，手机已送达的输入继续保留在会话中。
 
@@ -111,7 +111,7 @@ GUI进程通常不会继承终端export。先备份`~/.dsh/profiles/desktop/cord
 
 ## 版本范围与逐项核对（插件0.3.0，#62）
 
-- **版本范围**：`engines.dsh` 改为 `>=0.2.1-rc.2 <0.3.0-0`。官方加载器比较时计入预发布版本，所以 0.2 线上的新版本直接加载；0.3 及以后仍被官方版本门拒绝。
+- **版本范围**：`engines.dsh` 改为 `>=0.2.1-rc.2 <0.3.0-0`。官方加载器比较时计入预发布版本，所以 0.2 线上的新版本直接加载；0.3 及以后仍被官方版本门拒绝。（0.4.0 起不设上限，见下一节。）
 - **已验证名单**：`bridge.mjs` 的 `verifiedHarnessVersions` 只列跑过三个官方隔离检查的版本。其他 0.2.x 按“未验证”运行：`/info` 返回 `verified: false`，手机在 DeepSeek 旁提示“还没经过 MobiCodex 验证”。
 - **核心接口逐项核对**：启动时检查 `dsh-llm.createUserMessage`、`ctx.on`、`ctx.agents`、`ctx.sessionQuery.observeSession`。缺任何一项，或版本不在 0.2 线（只可能来自手动豁免），桥接只回答 `/info`（`compatible: false` 和缺失项），其余请求一律返回 503，不碰宿主；手机显示是哪项接口变了。
 - **可选能力单独停用**：问答和审批继续按官方方法源码指纹核对，对不上只停这部分（`interactions: false`），查看和发消息不受影响；历史分页继续单独检查 `sessionController`。
@@ -121,4 +121,17 @@ GUI进程通常不会继承终端export。先备份`~/.dsh/profiles/desktop/cord
 DeepSeek 出新版本后，运行 `corepack pnpm check:host-versions` 查看本机 DeepSeek/OpenCode 是否在已验证名单（退出码 2 表示需要处理）；不在就按“验证与回退”跑三个隔离检查，通过后把版本加进 `verifiedHarnessVersions`。
 
 0.3.0 在 0.2.2-rc.5 隔离运行时复核：runtime 14、interactions 12、history 4 项全部通过，外部模型请求 0。
+
+## 自动跟随 DeepSeek 更新（插件0.4.0）
+
+DeepSeek 桌面版会自己升级，0.3 起官方版本门把只认 0.2 线的插件整个挡在外面。0.4.0 改成：
+
+- **不设版本上限**：`engines.dsh` 改为 `>=0.2.1-rc.2`。官方加载器比较时计入预发布版本，所以以后的新版本都会照常加载插件；比最早支持的版本还旧的仍被拒绝。
+- **新版本先按“未验证”运行**：不在已验证名单里的版本照常查看和发消息；启动时仍逐项核对核心接口，缺了就暂停并说明是哪项；问答和审批仍按官方方法的源码指纹单独核对。
+- **本机检查结果**：插件目录里的 `verified.local.json`（`{"verified": [...], "blocked": [...]}`，只认确切版本号）记录这台电脑对新版本跑隔离检查的结果。`verified` 里的版本按已验证处理；`blocked` 里的版本桥接只回答 `/info`（`compatible: false`、`blocked: true`），其余请求返回 503，手机上显示“没通过自动检查，插件已暂停”。这个文件不进仓库；插件启动时读一次，改完要把插件关掉再打开（或把 `cordis.patch.yml` 里该项的 `disabled` 改成 `true` 再改回 `false`）。
+- **一条命令验证一个版本**：`node scripts/verify-deepseek-host.mjs <版本> <工作目录>`。它从 npm 装同版官方 `@deepseek-ai/dsh` 和 `@deepseek-ai/dsh-agent-loop-testkit` 到隔离目录（不运行安装脚本，并核对各包版本一致），再用当前 Node 跑三个隔离检查，输出一个 JSON 结论。退出码 0 是全部通过，1 是有检查失败，2 是没能准备或运行。需要 Node >= 24.9.0，例如桌面版自带的 node。
+- **自动化**：DeepSeek 更新后，由电脑上的自动化调用上面的脚本：通过就把版本写进 `verified.local.json` 并重新加载插件，不通过就写进 `blocked` 并通知。自动化本身是每台电脑自己的运维脚本，不在本仓库。
+- **检查器**：改用插件的 `harnessSupport` 判断版本，不再写死版本号和 Cordis 版本；0.3 把 `SessionStore` 移到了 `dsh-session-store`，检查器两处都会找。0.3 还把会话数据拆成独立的 `sessionData` 服务、去掉了 `ctx.sessions.create`：实时和交互检查改用官方测试包的 `MemorySessionDataService` 与 `createLiveSession`，历史检查改用官方 `dsh-session-data-persisted` 读合成日志、续写时用 `prepareStoredSession` 恢复。审批意图的“始终允许”在 0.3 改成“记住允许/记住拒绝”一对选项，插件对这类审批照旧一律不代答，检查覆盖新旧两种写法。
+
+0.3.0-rc.4 复核（`verify-deepseek-host.mjs`，npm 官方 dsh 与 testkit 0.3.0-rc.4，桌面版自带 Node 24.22.3）：runtime 14、interactions 12、history 4，共 30 项通过；同一套检查器在 0.2.2-rc.5 上仍是 30 项通过。外部模型请求 0，未改用户 profile、未读原会话、未做真实审批。插件代码对 0.3 不需要改动。
 

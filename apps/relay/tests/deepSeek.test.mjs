@@ -378,7 +378,7 @@ test('dsh accepted input followed by model failure remains delivered and shows o
   close();
 });
 
-for (const harnessVersion of ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5']) test(`dsh ${harnessVersion} reports the loaded runtime and passes the gateway handshake`, async t => {
+for (const harnessVersion of ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5', '0.3.0-rc.4']) test(`dsh ${harnessVersion} reports the loaded runtime and passes the gateway handshake`, async t => {
   const f = await fixture(t, { harnessVersion, initial: true });
   const info = await f.client.json('/info', deepSeekInfo);
   assert.equal(info.harnessVersion, harnessVersion);
@@ -390,6 +390,26 @@ for (const harnessVersion of ['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-r
   assert.deepEqual(current(f).messages.map(message => message.text), ['用户记录', '公开输出']);
   assert.equal(f.calls.length, 0);
   close();
+});
+
+test('a newer dsh line runs unverified, and this computer\'s checks can verify it', async t => {
+  for (const [version, local, verified] of [['0.3.1-rc.1', undefined, false], ['1.2.0', undefined, false], ['0.3.1-rc.1', { verified: ['0.3.1-rc.1'], blocked: [] }, true]]) {
+    const seams = { on: () => () => {}, agents: { get() {}, list: () => [] }, sessionQuery: { observeSession() {} } };
+    const bridge = createDeepSeekBridge(seams, { port: 0, token, directory }, user, version, local), address = await bridge.ready;
+    t.after(() => bridge.stop());
+    const client = new DeepSeekClient({ url: `http://127.0.0.1:${address.port}/`, token, directory }, { timeoutMs: 2000 });
+    const info = await client.json('/info', deepSeekInfo);
+    assert.equal(info.compatible, true, version); assert.equal(info.verified, verified, version); assert.equal(info.blocked, undefined);
+  }
+  const { harnessSupport, readLocalVerification, compareHarnessVersions } = await import('../../../plugins/mobile-deepseek/bridge.mjs');
+  assert.equal(harnessSupport('0.2.1-rc.2'), 'verified'); assert.equal(harnessSupport('0.2.1-rc.1'), null); assert.equal(harnessSupport('9.0.0'), 'unverified');
+  assert.equal(compareHarnessVersions('0.3.0-rc.4', '0.3.0'), -1); assert.equal(compareHarnessVersions('0.3.0-rc.10', '0.3.0-rc.4'), 1); assert.equal(compareHarnessVersions('x', '0.3.0'), null);
+  const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'dsk-local-')), 'verified.local.json');
+  assert.deepEqual(readLocalVerification(file), { verified: [], blocked: [] });
+  await fs.writeFile(file, JSON.stringify({ verified: ['0.3.0-rc.4', 'not a version', 3], blocked: ['0.4.0'] }));
+  assert.deepEqual(readLocalVerification(file), { verified: ['0.3.0-rc.4'], blocked: ['0.4.0'] });
+  assert.equal(harnessSupport('0.4.0', readLocalVerification(file)), 'blocked');
+  await fs.writeFile(file, '{'); assert.deepEqual(readLocalVerification(file), { verified: [], blocked: [] });
 });
 
 test('dsh 0.2.x build not yet verified keeps sessions working and tells the phone', async t => {
@@ -406,20 +426,24 @@ test('dsh 0.2.x build not yet verified keeps sessions working and tells the phon
   close();
 });
 
-test('dsh build outside the 0.2 line or missing a core seam answers only /info, and the phone gets the reason', async t => {
-  const seams = { on: () => () => {}, agents: { get() {}, list: () => [] } };
-  for (const [version, ctx, missing] of [[undefined, {}, []], ['', {}, []], ['0.3.0 beta', {}, []], ['0.3.0', seams, []], ['1.0.0-rc.1', seams, []],
-    ['0.2.3', seams, ['ctx.sessionQuery.observeSession']], ['0.2.2-rc.5', {}, ['ctx.on', 'ctx.agents', 'ctx.sessionQuery.observeSession']]]) {
-    const bridge = createDeepSeekBridge(ctx, { port: 0, token, directory }, user, version), address = await bridge.ready;
+test('dsh build older than supported, unknown, blocked here or missing a core seam answers only /info, and the phone gets the reason', async t => {
+  const seams = { on: () => () => {}, agents: { get() {}, list: () => [] }, sessionQuery: { observeSession() {} } };
+  const none = { verified: [], blocked: [] };
+  for (const [version, ctx, missing, reason, local = none] of [[undefined, {}, [], /认不出/u], ['', {}, [], /认不出/u], ['0.3.0 beta', {}, [], /认不出/u],
+    ['0.2.0', seams, [], /最早版本还旧/u], ['0.2.1-rc.1', seams, [], /最早版本还旧/u],
+    ['0.3.0-rc.4', seams, [], /没通过 MobiCodex 的自动检查/u, { verified: [], blocked: ['0.3.0-rc.4'] }],
+    ['0.2.3', { ...seams, sessionQuery: {} }, ['ctx.sessionQuery.observeSession'], /observeSession/u], ['0.2.2-rc.5', {}, ['ctx.on', 'ctx.agents', 'ctx.sessionQuery.observeSession'], /observeSession/u]]) {
+    const bridge = createDeepSeekBridge(ctx, { port: 0, token, directory }, user, version, local), address = await bridge.ready;
     const client = new DeepSeekClient({ url: `http://127.0.0.1:${address.port}/`, token, directory }, { timeoutMs: 2000 });
     const adapter = new DeepSeekAdapter(client, null);
     t.after(async () => { await adapter.stop(); await bridge.stop(); });
     const info = await client.json('/info', deepSeekInfo);
     assert.equal(info.compatible, false); assert.equal(info.verified, false); assert.deepEqual(info.missing, missing);
+    assert.equal(info.blocked, local.blocked.length ? true : undefined);
     await assert.rejects(client.json('/sessions', z.unknown()), { code: 'DEEPSEEK_REQUEST_REJECTED' });
     const status = await adapter.probe();
     assert.equal(status.state, 'failed'); assert.equal(status.errorCode, 'DEEPSEEK_HOST_INCOMPATIBLE');
-    assert.match(status.errorMessage, missing.length ? new RegExp(missing.at(-1).replaceAll('.', '\\.'), 'u') : /0\.2\.x/u);
+    assert.match(status.errorMessage, reason);
   }
   assert.throws(() => createDeepSeekBridge({}, { port: 0, token, directory, unwanted: true }, user, '0.3.0'), /DEEPSEEK_CONFIG_INVALID/u);
 });
