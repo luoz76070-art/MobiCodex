@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -179,4 +180,64 @@ test('inbox list: a progress report counts only while it is newer than the entry
   await fs.writeFile(path.join(dir, '.status', name), JSON.stringify({ state: 'processing', detail: null }));
   [item] = (await list(request, token)).json().items;
   assert.deepEqual([item.state, item.detail], ['processing', null]);
+});
+
+const remove = (request, token, file) => request('DELETE', `/api/inbox/${file}`, {}, token);
+
+test('inbox delete: unpaired callers get 401; bad names 400; unknown entries and symlinks 404', async t => {
+  const { root, app, request, token } = await fixture(t, defaults());
+  const dir = path.join(root, '.mobile-codex', 'inbox'), name = '20261219T000001Z-00000001.json';
+  assert.equal((await app.inject({ method: 'DELETE', url: `/api/inbox/${name}`, payload: {} })).statusCode, 401);
+  for (const bad of ['notes.json', '..%2F20261219T000001Z-00000001.json', '20261219T000001Z-0000000G.json']) {
+    const response = await remove(request, token, bad);
+    assert.equal(response.statusCode, 400, bad); assert.deepEqual(response.json(), { error: 'inbox_entry_invalid' });
+  }
+  const missing = await remove(request, token, name);
+  assert.equal(missing.statusCode, 404); assert.deepEqual(missing.json(), { error: 'inbox_entry_not_found' });
+  await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(root, 'outside.json'), '{}');
+  await fs.symlink(path.join(root, 'outside.json'), path.join(dir, name));
+  assert.equal((await remove(request, token, name)).statusCode, 404);
+  assert.equal(await fs.readFile(path.join(root, 'outside.json'), 'utf8'), '{}');
+});
+
+test('inbox delete: a pending entry moves to deleted/ and leaves the list; deleting it again changes nothing', async t => {
+  const { root, save, request, token } = await fixture(t, defaults());
+  const dir = path.join(root, '.mobile-codex', 'inbox');
+  const kept = (await save({ text: '留着的' })).json(), gone = (await save({ text: '存错了' })).json();
+  const response = await remove(request, token, gone.fileName);
+  assert.equal(response.statusCode, 200); assert.deepEqual(response.json(), { file: gone.fileName, deleted: true, card: null });
+  assert.deepEqual(await listing(dir), [kept.fileName, 'deleted'].sort());
+  assert.deepEqual(await listing(path.join(dir, 'deleted')), [gone.fileName]);
+  assert.equal((await fs.stat(path.join(dir, 'deleted'))).mode & 0o777, 0o700);
+  assert.deepEqual((await list(request, token)).json().items.map(item => item.file), [kept.fileName]);
+  const again = await remove(request, token, gone.fileName);
+  assert.equal(again.statusCode, 200); assert.deepEqual(again.json(), { file: gone.fileName, deleted: true, card: null });
+  assert.deepEqual(await listing(path.join(dir, 'deleted')), [gone.fileName]);
+});
+
+test('inbox delete: wherever a local tool put the entry; a failed entry\'s reason goes along and its report is removed', async t => {
+  const { root, request, token } = await fixture(t, defaults());
+  const dir = path.join(root, '.mobile-codex', 'inbox');
+  const names = ['20261219T000001Z-00000001.json', '20261219T000002Z-00000002.json', '20261219T000003Z-00000003.json'];
+  await put(dir, names[0], {}, 'forwarded'); await put(dir, names[1], {}, 'done'); await put(dir, names[2], {}, 'failed');
+  await fs.writeFile(path.join(dir, 'failed', '20261219T000003Z-00000003.error.txt'), '下载失败');
+  await fs.mkdir(path.join(dir, '.status')); await fs.writeFile(path.join(dir, '.status', names[0]), JSON.stringify({ state: 'done' }));
+  for (const name of names) assert.equal((await remove(request, token, name)).statusCode, 200, name);
+  assert.deepEqual(await listing(path.join(dir, 'deleted')), [...names, '20261219T000003Z-00000003.error.txt'].sort());
+  for (const folder of ['forwarded', 'done', 'failed', '.status']) assert.deepEqual(await listing(path.join(dir, folder)), [], folder);
+  assert.deepEqual((await list(request, token)).json().items, []);
+});
+
+test('inbox delete: an untouched card from the request is returned with the reason; a card someone started is kept', async t => {
+  const { save, request, token } = await fixture(t, defaults());
+  const first = (await save({ text: '正文一', request: '整理一下' })).json();
+  assert.deepEqual((await remove(request, token, first.fileName)).json(), { file: first.fileName, deleted: true, card: 'returned' });
+  const closed = (await request('GET', `/api/work-items/${first.workItemUid}`, undefined, token)).json().item;
+  assert.equal(closed.state, 'returned'); assert.equal(closed.lastTransition.reason, '收件箱里的这条已删除');
+  const second = (await save({ text: '正文二', request: '照这个做' })).json();
+  const { item } = (await request('GET', `/api/work-items/${second.workItemUid}`, undefined, token)).json();
+  const started = await request('POST', `/api/work-items/${second.workItemUid}/actions`, { action: 'start', mutationId: randomUUID(), expectedRevision: item.revision }, token);
+  assert.equal(started.statusCode, 200);
+  assert.deepEqual((await remove(request, token, second.fileName)).json(), { file: second.fileName, deleted: true, card: 'kept' });
+  assert.equal((await request('GET', `/api/work-items/${second.workItemUid}`, undefined, token)).json().item.state, 'in_progress');
 });

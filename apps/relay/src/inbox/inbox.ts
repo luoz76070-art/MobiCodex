@@ -93,7 +93,8 @@ export async function saveToInbox(dir: string, input: InboxRequest, deps: {
  * State comes from where the file is now — still in the inbox (`pending`), or in a subfolder a local tool moved it to
  * (`forwarded/`, `done/` or `processed/`, `failed/` with the reason in `<name>.error.txt`; any other folder is `moved`).
  * A local tool may also report progress in `.status/<file name>` as `{ "state": ..., "detail": ... }`; it counts only
- * while it is newer than the entry's last move, so a stale report never hides a retry.
+ * while it is newer than the entry's last move, so a stale report never hides a retry. Entries the user deleted
+ * (`deleted/`, see deleteFromInbox) are not listed.
  */
 export const inboxStates = ['pending', 'forwarded', 'processing', 'done', 'failed', 'moved'] as const;
 export type InboxState = typeof inboxStates[number];
@@ -105,6 +106,8 @@ export const inboxListLimits = { default: 20, max: 50, preview: 120, request: 80
 
 const ENTRY_FILE = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/;
 const FOLDER_STATES: Record<string, InboxState> = { forwarded: 'forwarded', done: 'done', processed: 'done', failed: 'failed' };
+/** Where `DELETE /api/inbox/:file` puts an entry the user withdrew; local tools must not process entries in it. */
+export const INBOX_DELETED_FOLDER = 'deleted';
 const reportSchema = z.object({ state: z.enum(['pending', 'forwarded', 'processing', 'done', 'failed']), detail: z.string().nullable().optional() });
 
 function oneLine(value: unknown, max: number) {
@@ -131,7 +134,7 @@ async function entryFiles(dir: string) {
   const top = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const item of top) if (item.isFile() && ENTRY_FILE.test(item.name)) found.set(item.name, null);
   for (const item of top) {
-    if (!item.isDirectory() || item.name.startsWith('.')) continue;
+    if (!item.isDirectory() || item.name.startsWith('.') || item.name === INBOX_DELETED_FOLDER) continue;
     for (const inner of await fs.readdir(path.join(dir, item.name), { withFileTypes: true }).catch(() => [])) {
       if (inner.isFile() && ENTRY_FILE.test(inner.name) && !found.has(inner.name)) found.set(inner.name, item.name);
     }
@@ -170,4 +173,57 @@ export async function listInbox(dir: string, limit: number = inboxListLimits.def
     };
   }));
   return items.filter((item): item is InboxListItem => item !== null);
+}
+
+export type InboxCardOutcome = 'returned' | 'kept' | 'missing';
+export type InboxDeleted = { file: string; deleted: true; card: InboxCardOutcome | null };
+
+async function isPlainFile(file: string) {
+  return Boolean((await fs.lstat(file).catch(() => null))?.isFile());
+}
+
+/** The folder an entry is in now: '' for the inbox itself, a subfolder a local tool moved it to, or null. */
+async function locateEntry(dir: string, name: string) {
+  if (await isPlainFile(path.join(dir, name))) return '';
+  for (const item of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!item.isDirectory() || item.name.startsWith('.') || item.name === INBOX_DELETED_FOLDER) continue;
+    if (await isPlainFile(path.join(dir, item.name, name))) return item.name;
+  }
+  return null;
+}
+
+/**
+ * `DELETE /api/inbox/:file`: the user withdrew a share. Wherever a local tool had put the entry, it moves to
+ * `deleted/` (a failed entry's reason goes with it, its progress report is removed). Local tools must not process
+ * entries there and may undo what they already made from them. A card created from the entry's request is closed
+ * too while nobody has started on it (`closeCard` decides and answers what became of it). Deleting an entry that is
+ * already in `deleted/` succeeds again without touching anything.
+ */
+export async function deleteFromInbox(dir: string, name: string, deps: { closeCard?: (uid: string) => Promise<InboxCardOutcome> } = {}): Promise<InboxDeleted> {
+  if (!ENTRY_FILE.test(name)) throw inboxError('inbox_entry_invalid', 400);
+  const trash = path.join(dir, INBOX_DELETED_FOLDER), stem = name.slice(0, -'.json'.length);
+  for (let attempt = 0; ; attempt++) {
+    const folder = await locateEntry(dir, name);
+    if (folder === null) {
+      if (await isPlainFile(path.join(trash, name))) return { file: name, deleted: true, card: null };
+      throw inboxError('inbox_entry_not_found', 404);
+    }
+    const from = path.join(dir, folder, name), raw = await readSmall(from, inboxLimits.body * 2);
+    let workItemUid: string | null = null;
+    try {
+      const entry = raw?.whole ? JSON.parse(raw.text) as Partial<InboxEntry> : {};
+      if (z.string().uuid().safeParse(entry.workItemUid).success) workItemUid = entry.workItemUid as string;
+    } catch { /* an unreadable entry is still deleted; it just has no card to remove */ }
+    await fs.mkdir(trash, { recursive: true, mode: 0o700 });
+    try { await fs.rename(from, path.join(trash, name)); }
+    catch (error) {
+      // A local tool moved it between the lookup and the rename: look once more.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && attempt === 0) continue;
+      throw error;
+    }
+    if (folder) for (const reason of [`${stem}.error.txt`, `${name}.error.txt`]) await fs.rename(path.join(dir, folder, reason), path.join(trash, reason)).catch(() => {});
+    await fs.rm(path.join(dir, '.status', name), { force: true }).catch(() => {});
+    const card = workItemUid && deps.closeCard ? await deps.closeCard(workItemUid).catch((): InboxCardOutcome => 'kept') : null;
+    return { file: name, deleted: true, card };
+  }
 }

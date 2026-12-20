@@ -12,7 +12,7 @@ import type { DeviceRegistry } from './devices.js';
 import { createEventStream } from './eventStream.js';
 import { CaptureAssetStore } from '../capture/store.js';
 import { WorkItemStore } from '../workItems/store.js';
-import { inboxLimits, inboxListLimits, inboxRequestSchema, listInbox, saveToInbox } from '../inbox/inbox.js';
+import { deleteFromInbox, inboxLimits, inboxListLimits, inboxRequestSchema, listInbox, saveToInbox } from '../inbox/inbox.js';
 import { bytes, captureSchema, fieldsSchema, limits, mutationSchema, stateSchema, uuid, workItemError } from '../workItems/schema.js';
 
 export function createWorkItemRoutes(context: { inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
@@ -72,6 +72,12 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
           return saveToInbox(inbox.dir, input, { computerName: inbox.computerName, createCard: async (uid, card) => {
             await (await store()).create(uid, { kind: 'task', ...card, assets: [], codeRefs: [] }, owners.get(request)!, { mutationId: randomUUID(), expectedRevision: 0 }, guard(request));
           } });
+        });
+        // Withdraw a share (see deleteFromInbox): the entry moves to deleted/; an untouched card from its request is returned.
+        routes.delete('/api/inbox/:file', { bodyLimit: 1024 }, async request => {
+          guard(request)();
+          const { file } = z.object({ file: z.string().max(64) }).parse(request.params);
+          return deleteFromInbox(inbox.dir, file, { closeCard: async uid => (await store()).withdrawInboxCard(uid, owners.get(request)!, guard(request)) });
         });
       });
       app.register(async routes => {

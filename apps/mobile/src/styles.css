@@ -468,6 +468,7 @@ textarea {
 .tool-button,
 .action-button,
 .text-button,
+.text-action,
 .copy-mini {
   min-height: 38px;
   display: inline-flex;
@@ -489,6 +490,7 @@ textarea {
 
 .tool-button:disabled,
 .action-button:disabled,
+.text-action:disabled,
 .send-button:disabled {
   cursor: wait;
   opacity: 0.52;
@@ -2471,6 +2473,8 @@ input, textarea { caret-color: var(--signal); }
 .system-notice > svg { flex-shrink: 0; margin-top: var(--space-4); }
 .system-notice > div { min-width: 0; flex: 1; }
 .system-notice.error-notice { color: var(--danger); }
+/* 提示里跟在文字后面的按钮（查看、撤回、存进收件箱…）：彼此隔开，换行时也不挤在一起 */
+.system-notice .text-action { margin: var(--space-4) 0 0 var(--space-8); padding: 0 var(--space-12); vertical-align: middle; }
 .system-notice.cache-save-notice > div { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); }
 .system-notice.cache-save-notice button { min-height: 44px; }
 .composer-panel .control-banner.error-control { padding: var(--space-4) var(--space-8); margin: 0; border: 0; border-radius: 0; background: transparent; color: var(--danger); }
@@ -2604,3 +2608,4 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .inbox-history-meta, .inbox-history-note { color: var(--muted); font-size: var(--font-size-13); overflow-wrap: anywhere; }
 .inbox-history-item.is-done .inbox-history-state { color: var(--ok); }
 .inbox-history-item.is-failed .inbox-history-state { color: var(--danger); }
+.inbox-history-delete { justify-self: end; }

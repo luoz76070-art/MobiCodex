@@ -19,7 +19,7 @@ import { CapturePanel } from '../features/capture/CapturePanel';
 import { Intake, intakeAvailable, shareFiles, shareText, type SharePayload, type ShortcutPayload } from '../features/intake/plugin';
 import { useIntake } from '../features/intake/useIntake';
 import { ShareSheet, type ShareAction } from '../features/intake/ShareSheet';
-import { inboxBody, inboxFailure, inboxListFailure, inboxSavedMessage, type InboxItem, type InboxSaved } from '../features/intake/inbox';
+import { inboxBody, inboxDeletedMessage, inboxDeleteFailure, inboxFailure, inboxListFailure, inboxSavedMessage, type InboxDeleted, type InboxItem, type InboxSaved } from '../features/intake/inbox';
 import { InboxSheet } from '../features/intake/InboxSheet';
 import { clipboardPreview, inboxTextBody, rememberClipboard } from '../features/intake/inboxEntry';
 import { readClipboardSoon, useClipboardOffer } from '../features/intake/useClipboardOffer';
@@ -50,7 +50,7 @@ import { profileDisplayName, profileScope, saveConnectionSettings } from "../fea
 import { ComputerSwitcher } from "../features/connection/ComputerSwitcher";
 import { useConnectionProfiles, type ConnectionCheck } from "../features/connection/useConnectionProfiles";
 import { loadThreadList, loadActiveTurns, threadFromLiveTurn, readThread } from "../features/connection/queries";
-import { toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint, apiPost as requestPost } from "../features/connection/http";
+import { toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint, apiPost as requestPost, apiDelete as requestDelete } from "../features/connection/http";
 import { Capacitor } from "@capacitor/core";
 import { NativeHotUpdate } from "../features/updates/native";
 import { composeMessageWithAttachments, attachmentSummaryText, fileToBase64, mimeTypeFromName, revokeAttachmentPreviews } from "../features/chat/attachments";
@@ -105,7 +105,7 @@ export function App() {
   const targetOpened = useCallback(() => setOpenedTarget(null), []);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [inboxSheet, setInboxSheet] = useState<{ text: string; history?: boolean } | null>(null);
-  const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean; view?: boolean } | null>(null);
+  const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean; view?: boolean; withdraw?: InboxTarget } | null>(null);
 
   // App-wide, not per page: since #42 a cold start opens the Agent picker, and a UI update that never
   // confirms itself here is rolled back by the native side on the next launch.
@@ -239,6 +239,19 @@ export function App() {
     const timer = window.setTimeout(() => setInboxNotice(null), inboxNotice.error || inboxNotice.view ? 8000 : 5000);
     return () => window.clearTimeout(timer);
   }, [inboxNotice]);
+  // Saved from any entry (sheet, clipboard, shortcut, share sheet): offer 查看, and 撤回 on the computer it went to.
+  const inboxSaved = useCallback((saved: InboxSaved) => {
+    setInboxNotice({ text: inboxSavedMessage(profileDisplayName(connection), saved), error: false, view: true,
+      withdraw: { endpoint: normalizeEndpoint(connection.endpoint), token: connection.token, file: saved.fileName } });
+  }, [connection]);
+  const withdrawInbox = useCallback((target: InboxTarget) => {
+    setInboxNotice({ text: "正在撤回…", error: false });
+    void deleteInboxEntry(target, new AbortController().signal)
+      .then(result => setInboxNotice({ text: inboxDeletedMessage(result, "已撤回"), error: false }))
+      .catch(error => setInboxNotice({ text: `${error instanceof Error ? error.message : "没能撤回"}。可以在「最近存的」里删除`, error: true }));
+  }, []);
+  const deleteInbox = useCallback((file: string, signal: AbortSignal) =>
+    deleteInboxEntry({ endpoint: normalizeEndpoint(connection.endpoint), token: connection.token, file }, signal), [connection]);
   const saveInbox = useCallback(async (text: string, request: string, signal: AbortSignal) => {
     const body = inboxTextBody(text, request);
     if (!body.text) throw new Error("请先填写链接或文字");
@@ -248,8 +261,8 @@ export function App() {
     signal.throwIfAborted();
     rememberClipboard(window.localStorage, body.text);
     setInboxSheet(null);
-    setInboxNotice({ text: inboxSavedMessage(profileDisplayName(connection), saved), error: false, view: true });
-  }, [connection]);
+    inboxSaved(saved);
+  }, [connection, inboxSaved]);
   const loadInboxHistory = useCallback(async (signal: AbortSignal) => {
     try { return (await requestGet<{ items?: InboxItem[] }>(buildUrl(normalizeEndpoint(connection.endpoint), "/api/inbox"), connection.token, signal)).items ?? []; }
     catch (error) { throw inboxListFailure(error); }
@@ -284,6 +297,7 @@ export function App() {
   function openHandoffTarget(target: HandoffTarget) {
     enqueue({ kind: "target", target });
   }
+  const withdrawTarget = inboxNotice?.withdraw;
   const inboxNotices = <>
     {clipboardLinkOffer && !inboxSheet && <SystemNotice>剪贴板里有链接：{clipboardPreview(clipboardLinkOffer)}
       <button type="button" className="text-action" onClick={() => saveClipboardOffer(clipboardLinkOffer)}>存进收件箱</button>
@@ -292,6 +306,7 @@ export function App() {
     </SystemNotice>}
     {inboxNotice && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}
       {inboxNotice.view && <button type="button" className="text-action" onClick={() => { setInboxNotice(null); setInboxSheet({ text: "", history: true }); }}>查看</button>}
+      {withdrawTarget && <button type="button" className="text-action" onClick={() => withdrawInbox(withdrawTarget)}>撤回</button>}
     </SystemNotice>}
   </>;
   return <BackLayersContext.Provider value={backLayers}><ProductRemoteShell notice={<>{entryNotice?.scope === scope && <SystemNotice error>{entryNotice.text}
@@ -307,7 +322,7 @@ export function App() {
           computerSwitcher={<ComputerSwitcher manager={manager} onSelect={switchComputer} onAdd={() => { setAddingComputer(true); setSettingsOpen(true); }} />} />
       : navigation.agentId !== "codex"
         ? <React.Suspense fallback={<main className="agent-workspace"><p className="inline-loading">正在打开 Agent…</p></main>}><AgentWorkspace navigation={navigation} onNavigate={navigate} onBack={requestNavigationBack} onOpenAgents={() => navigate(agentPicker())} onOpenSettings={openComputerSettings} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={`${scope}:${navigation.agentId}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></React.Suspense>
-        : <Workspace navigation={navigation} onSelectSession={(id, internal) => navigate(id ? agentSession("codex", id) : agentList("codex"), internal)} settingsOpen={settingsOpen} preferences={preferences} onOpenSettings={openComputerSettings} onSettingsTools={setCodexSettings} intakeShare={intakeShare} onShareDone={finishIntakeShare} onCaptureIntake={captureIntake} intakeShortcut={intakeShortcut} onShortcutOpened={shortcutOpened} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={scope} connection={connection} recordComputer={manager.recordComputer} scope={scope} onOpenAgents={() => navigate(agentPicker())} />}
+        : <Workspace navigation={navigation} onSelectSession={(id, internal) => navigate(id ? agentSession("codex", id) : agentList("codex"), internal)} settingsOpen={settingsOpen} preferences={preferences} onOpenSettings={openComputerSettings} onSettingsTools={setCodexSettings} intakeShare={intakeShare} onShareDone={finishIntakeShare} onInboxSaved={inboxSaved} onCaptureIntake={captureIntake} intakeShortcut={intakeShortcut} onShortcutOpened={shortcutOpened} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={scope} connection={connection} recordComputer={manager.recordComputer} scope={scope} onOpenAgents={() => navigate(agentPicker())} />}
     <FeedbackHost key={`feedback:${scope}`} scope={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} navigation={navigation} page={settingsOpen ? "设置" : navigation.level === "picker" ? "选择 Agent" : navigation.level === "session" ? "会话" : "会话列表"} />
     <BackLayer open={settingsOpen} close={() => setSettingsOpen(false)} priority={50}><GlobalSettings key={`settings:${scope}`} manager={manager} addingComputer={addingComputer} settingsOpen={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} codex={navigation.agentId === "codex" ? codexSettings : null} /></BackLayer>
     <BackLayer open={Boolean(recoveredVoice.notice)} close={recoveredVoice.dismiss} priority={100}>{recoveredVoice.notice && createPortal(<div className="voice-scrim"><section className="voice-sheet" role="dialog" aria-modal="true" aria-label="语音结果已取回">
@@ -317,12 +332,21 @@ export function App() {
         <button type="button" className="action-button" onClick={recoveredVoice.dismiss}>关闭提示</button>
       </section></div>, document.body)}</BackLayer>
     {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
-      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
+      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";
 
-function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onOpenSettings, onSettingsTools, intakeShare, onShareDone, onCaptureIntake, intakeShortcut, onShortcutOpened, handoffTarget, onTargetOpened, onCapture, voiceRecovery, connection, recordComputer, scope, onOpenAgents }: { navigation: Navigation; onSelectSession: (id: string | null, internal?: boolean) => boolean; settingsOpen: boolean; preferences: CodexPreferences; onOpenSettings: () => void; onSettingsTools: (tools: CodexSettingsTools | null) => void; intakeShare: SharePayload | null; onShareDone: (id: string) => void; onCaptureIntake: (draft: CaptureInitialDraft) => void; intakeShortcut: IntakeShortcut | null; onShortcutOpened: (id: number) => void; handoffTarget: SessionTarget | null; onTargetOpened: () => void; onCapture: () => void; voiceRecovery: VoiceRecoveryPort; connection: ConnectionProfile; recordComputer: (source: ConnectionProfile, data: ConnectionCheck) => void; scope: string; onOpenAgents: () => void }) {
+/** The computer an inbox entry went to and its file: 撤回 must reach that computer even after switching. */
+type InboxTarget = { endpoint: string; token: string; file: string };
+
+/** `DELETE /api/inbox/:file` on the given computer. */
+async function deleteInboxEntry(target: InboxTarget, signal: AbortSignal) {
+  try { return await requestDelete<InboxDeleted>(buildUrl(target.endpoint, `/api/inbox/${encodeURIComponent(target.file)}`), target.token, signal); }
+  catch (error) { throw inboxDeleteFailure(error); }
+}
+
+function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onOpenSettings, onSettingsTools, intakeShare, onShareDone, onInboxSaved, onCaptureIntake, intakeShortcut, onShortcutOpened, handoffTarget, onTargetOpened, onCapture, voiceRecovery, connection, recordComputer, scope, onOpenAgents }: { navigation: Navigation; onSelectSession: (id: string | null, internal?: boolean) => boolean; settingsOpen: boolean; preferences: CodexPreferences; onOpenSettings: () => void; onSettingsTools: (tools: CodexSettingsTools | null) => void; intakeShare: SharePayload | null; onShareDone: (id: string) => void; onInboxSaved: (saved: InboxSaved) => void; onCaptureIntake: (draft: CaptureInitialDraft) => void; intakeShortcut: IntakeShortcut | null; onShortcutOpened: (id: number) => void; handoffTarget: SessionTarget | null; onTargetOpened: () => void; onCapture: () => void; voiceRecovery: VoiceRecoveryPort; connection: ConnectionProfile; recordComputer: (source: ConnectionProfile, data: ConnectionCheck) => void; scope: string; onOpenAgents: () => void }) {
   const scopeAbortRef = useRef(new AbortController());
   const diagnosticJournalRef = useRef(createConnectionJournal());
   const diagnosticEpochRef = useRef(0);
@@ -1250,7 +1274,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
     try { saved = await requestPost<InboxSaved>(buildUrl(endpoint, "/api/inbox"), token, body, signal); }
     catch (error) { throw inboxFailure(error); }
     signal.throwIfAborted(); scopeAbortRef.current.signal.throwIfAborted();
-    setStatus(`${inboxSavedMessage(profileDisplayName(connection), saved)}。处理进度在「选择 Agent」页右上角的收件箱里看`);
+    onInboxSaved(saved);
     onShareDone(payload.id);
   }
 

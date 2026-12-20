@@ -40,6 +40,27 @@ export function inboxListFailure(error: unknown): Error {
   return error instanceof Error ? error : new Error("没能读取收件箱记录，请重试");
 }
 
+/** `DELETE /api/inbox/:file` answer: the entry moved to the computer's `deleted/`; `card` says what became of its card. */
+export type InboxDeleted = { file: string; deleted: true; card: "returned" | "kept" | "missing" | null };
+
+export function inboxDeleteQuestion(item: Pick<InboxItem, "workItemUid">) {
+  return `删除这条？电脑上的脚本会撤回已经据它整理出的内容${item.workItemUid ? "，还没开始的事项卡会一起退回" : ""}。`;
+}
+
+export function inboxDeletedMessage(result: Pick<InboxDeleted, "card">, done = "已删除") {
+  if (result.card === "kept") return `${done}。事项卡已经开始处理，没有动它，请在「事项」里处理`;
+  if (result.card === "returned") return `${done}，事项卡也退回了`;
+  return done;
+}
+
+/** 404 without `inbox_entry_not_found` = gateway older than inbox delete. */
+export function inboxDeleteFailure(error: unknown): Error {
+  const value = error && typeof error === "object" ? error as { status?: unknown; code?: unknown } : {};
+  if (value.code === "inbox_entry_not_found") return new Error("这条已经不在收件箱里了");
+  if (value.status === 404) return new Error("这台电脑的网关还不支持删除，请先更新电脑端");
+  return error instanceof Error ? error : new Error("没能删除，请重试");
+}
+
 /** 今天 08:43 / 昨天 21:10 / 12月17日 08:43 / 2025年12月17日 08:43, in the phone's time zone. */
 export function inboxTime(iso: string, now = new Date()) {
   const at = new Date(iso);

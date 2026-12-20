@@ -394,23 +394,23 @@ test('inbox helpers: trimmed body, messages name the computer and the card, 404/
 });
 
 function inboxDriver(seed, post = async () => ({ id: 'entry', fileName: 'entry.json', workItemUid: null })) {
-  let intakeShare = seed; const done = [], statuses = [], calls = [];
+  let intakeShare = seed; const done = [], statuses = [], calls = [], saved = [];
   const create = new Function('ports', `with (ports) { ${transpile(findFunction('saveIntakeToInbox'))} return saveIntakeToInbox; }`);
   const save = create({ get intakeShare() { return intakeShare; }, endpoint: 'https://synthetic.test', token: 'synthetic', connection: { id: 'synthetic' },
     requestPost: async (...args) => { calls.push(args); return post(...args); }, buildUrl: (base, route) => base + route, profileDisplayName: () => '合成电脑',
-    setStatus: text => statuses.push(text), onShareDone: id => { done.push(id); intakeShare = null; }, scopeAbortRef: { current: new AbortController() },
+    setStatus: text => statuses.push(text), onInboxSaved: value => saved.push(value), onShareDone: id => { done.push(id); intakeShare = null; }, scopeAbortRef: { current: new AbortController() },
     inboxBody: m.inboxBody, inboxFailure: m.inboxFailure, inboxSavedMessage: m.inboxSavedMessage });
-  return { done, statuses, calls, save: request => save(request, new AbortController().signal) };
+  return { done, statuses, calls, saved, save: request => save(request, new AbortController().signal) };
 }
 
-test('saveIntakeToInbox posts once to /api/inbox, names the computer and closes the share; failures keep the share', async () => {
+test('saveIntakeToInbox posts once to /api/inbox, hands the result to the app-level notice and closes the share; failures keep the share', async () => {
   const ok = inboxDriver(payload(), async () => ({ id: 'entry', fileName: 'entry.json', workItemUid: 'card' }));
   await ok.save(' 照这个做 ');
   assert.equal(ok.calls.length, 1);
   assert.deepEqual(ok.calls[0].slice(0, 3), ['https://synthetic.test/api/inbox', 'synthetic', { text: m.shareText(payload()), subject: '标题', request: '照这个做' }]);
-  assert.deepEqual(ok.statuses, ['已存进「合成电脑」的收件箱，并建了一张事项卡。处理进度在「选择 Agent」页右上角的收件箱里看']); assert.deepEqual(ok.done, ['share-1']);
+  assert.deepEqual(ok.saved, [{ id: 'entry', fileName: 'entry.json', workItemUid: 'card' }]); assert.deepEqual(ok.statuses, []); assert.deepEqual(ok.done, ['share-1']);
   const old = inboxDriver(payload(), async () => { throw Object.assign(new Error('HTTP 404'), { status: 404 }); });
-  await assert.rejects(old.save(''), /网关还不支持收件箱/); assert.deepEqual(old.done, []);
+  await assert.rejects(old.save(''), /网关还不支持收件箱/); assert.deepEqual(old.done, []); assert.deepEqual(old.saved, []);
   const imagesOnly = inboxDriver(payload({ text: null, subject: null, images: [photo] }));
   await assert.rejects(imagesOnly.save(''), /收件箱只收文字和链接/); assert.equal(imagesOnly.calls.length, 0);
   assert.match(app, /onInbox=\{saveIntakeToInbox\}/);
