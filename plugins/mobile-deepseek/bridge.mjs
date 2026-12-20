@@ -5,14 +5,54 @@ import { messageOf, finalMessageId } from './messages.mjs';
 import { turnResult } from './turnResult.mjs';
 import { mobileQueueSnapshot, queuedMobileInput } from './queue.mjs';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 // Builds that passed the official isolated checks (scripts/check-deepseek-*.mjs).
 export const verifiedHarnessVersions = Object.freeze(['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5']);
-// engines.dsh admits the whole 0.2 line; a build outside it gets here only through a manual loader exemption.
-const harnessLine = /^0\.2\.\d{1,9}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
-export const harnessSupport = version => verifiedHarnessVersions.includes(version) ? 'verified'
-  : typeof version === 'string' && harnessLine.test(version) ? 'unverified' : null;
+// engines.dsh admits every build from the oldest verified one on, so a DeepSeek update never unloads the plugin.
+// A newer build runs unverified (core seams still checked below) until the isolated checks pass on this computer.
+export const oldestSupportedHarness = '0.2.1-rc.2';
+const semverish = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/u;
+function parseVersion(version) {
+  const match = typeof version === 'string' ? semverish.exec(version) : null;
+  return match && { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ? match[4].split('.') : [] };
+}
+/** SemVer precedence, prereleases included (what the official loader uses for engines.dsh). */
+export function compareHarnessVersions(left, right) {
+  const a = parseVersion(left), b = parseVersion(right);
+  if (!a || !b) return null;
+  for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return a.core[i] < b.core[i] ? -1 : 1;
+  if (!a.pre.length || !b.pre.length) return a.pre.length === b.pre.length ? 0 : a.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i], y = b.pre[i];
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    const nx = /^\d+$/u.test(x), ny = /^\d+$/u.test(y);
+    if (nx && ny ? Number(x) !== Number(y) : x !== y) return nx && ny ? (Number(x) < Number(y) ? -1 : 1) : nx !== ny ? (nx ? -1 : 1) : (x < y ? -1 : 1);
+  }
+  return 0;
+}
+const noLocalVerification = Object.freeze({ verified: Object.freeze([]), blocked: Object.freeze([]) });
+/**
+ * Exact builds this computer's own isolated checks passed or failed (written next to the plugin by the
+ * follow-up automation after a DeepSeek update). Read once when the bridge starts; the automation reloads it.
+ */
+export function readLocalVerification(file = new URL('./verified.local.json', import.meta.url)) {
+  try {
+    const raw = readFileSync(file, 'utf8');
+    if (raw.length > 16_384) return noLocalVerification;
+    const data = JSON.parse(raw);
+    const list = value => Array.isArray(value) ? value.filter(item => parseVersion(item)).slice(0, 64) : [];
+    return { verified: list(data?.verified), blocked: list(data?.blocked) };
+  } catch { return noLocalVerification; }
+}
+/** 'verified', 'unverified', 'blocked' (this computer's checks failed: pause) or null (older than supported). */
+export function harnessSupport(version, local = noLocalVerification) {
+  if (!parseVersion(version)) return null;
+  if (local.blocked.includes(version)) return 'blocked';
+  if (verifiedHarnessVersions.includes(version) || local.verified.includes(version)) return 'verified';
+  return compareHarnessVersions(version, oldestSupportedHarness) >= 0 ? 'unverified' : null;
+}
 /** Host seams every route relies on. Optional ones (questions, approvals, history) are vetted where they are used. */
 export function missingHostSeams(ctx, createUserMessage) {
   const fn = value => typeof value === 'function', missing = [];
@@ -27,15 +67,15 @@ const fail = (code, status = 409) => Object.assign(new Error(`DEEPSEEK_${code}`)
 const iso = value => new Date(Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15 ? value : Date.now()).toISOString();
 
 /** Original dsh process; only an explicit cold-session message may restore its Agent. */
-export function createDeepSeekBridge(ctx, config, createUserMessage, harnessVersion) {
+export function createDeepSeekBridge(ctx, config, createUserMessage, harnessVersion, local = readLocalVerification()) {
   if (!config || Object.keys(config).some(key => !['port', 'token', 'directory', 'scope'].includes(key))
     || !Number.isInteger(config.port) || config.port < 0 || config.port > 65535
     || typeof config.token !== 'string' || !/^[A-Za-z0-9_-]{32,512}$/u.test(config.token)
     || typeof config.directory !== 'string' || !path.isAbsolute(config.directory)
     || (config.scope !== undefined && !['directory', 'all'].includes(config.scope))) throw fail('CONFIG_INVALID', 400);
-  const support = harnessSupport(harnessVersion), missing = support ? missingHostSeams(ctx, createUserMessage) : [];
+  const support = harnessSupport(harnessVersion, local), missing = support && support !== 'blocked' ? missingHostSeams(ctx, createUserMessage) : [];
   // Touches nothing in the host; only tells the gateway why the phone cannot use this build.
-  if (!support || missing.length) return reportOnlyBridge(config, typeof harnessVersion === 'string' && /^[0-9A-Za-z.+-]{1,64}$/u.test(harnessVersion) ? harnessVersion : '', missing);
+  if (!support || support === 'blocked' || missing.length) return reportOnlyBridge(config, typeof harnessVersion === 'string' && /^[0-9A-Za-z.+-]{1,64}$/u.test(harnessVersion) ? harnessVersion : '', missing, support === 'blocked');
   const directory = path.resolve(config.directory), aliases = new Map(), ids = new WeakMap(), entries = new Map(), disposers = [];
   const catalog = config.scope === 'all' ? createDeepSeekCatalog(ctx, config.token, id => Boolean(entries.get(id)?.clients.size || entries.get(id)?.submission)) : null;
   const requests = new Set();
@@ -414,12 +454,12 @@ function listen(server, port) {
   ready.catch(() => {});
   return ready;
 }
-/** Outside the supported line or missing a core seam: answer /info with the reason and refuse every other route. */
-function reportOnlyBridge(config, harnessVersion, missing) {
+/** Older than supported, blocked by this computer's checks or missing a core seam: answer /info with the reason and refuse every other route. */
+function reportOnlyBridge(config, harnessVersion, missing, blocked = false) {
   const server = http.createServer((req, res) => {
     const json = (value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
     if (!authorizedRequest(req, config.token)) return json({ error: 'DEEPSEEK_AUTH_FAILED' }, 403);
-    if (req.method === 'GET' && req.url === '/info') return json({ protocol: 1, harnessVersion, verified: false, compatible: false, missing });
+    if (req.method === 'GET' && req.url === '/info') return json({ protocol: 1, harnessVersion, verified: false, compatible: false, missing, ...(blocked ? { blocked: true } : {}) });
     json({ error: 'DEEPSEEK_HOST_INCOMPATIBLE' }, 503);
   });
   const ready = listen(server, config.port);

@@ -4,19 +4,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createDeepSeekBridge } from '../plugins/mobile-deepseek/bridge.mjs';
+import { createDeepSeekBridge, harnessSupport } from '../plugins/mobile-deepseek/bridge.mjs';
 
 // Explicit, isolated official-service verification. No user profile, provider or model.
 const runtime = process.argv[2];
 if (!runtime || !path.isAbsolute(runtime) || process.argv.length !== 3) throw new Error('Usage: node scripts/check-deepseek-interactions.mjs <absolute-isolated-runtime-directory>');
 const version = JSON.parse(await fs.readFile(path.join(runtime, 'node_modules/@deepseek-ai/dsh-llm/package.json'), 'utf8')).version;
-assert.ok(['0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.5', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5'].includes(version), 'Unsupported isolated runtime');
+assert.ok(harnessSupport(version), 'Unsupported isolated runtime');
 const load = name => import(pathToFileURL(path.join(runtime, 'node_modules/@deepseek-ai', name, 'lib/index.js')).href);
+// 0.3 moved ctx.sessions (SessionStore, Session) out of dsh-session into dsh-session-store.
+const sessionStorePackage = await fs.access(path.join(path.join(runtime, 'node_modules/@deepseek-ai'), 'dsh-session-store', 'package.json')).then(() => 'dsh-session-store', () => 'dsh-session');
 for (const name of ['dsh-api-gateway', 'dsh-user-approval', 'dsh-user-questions', 'dsh-session']) {
   assert.equal(JSON.parse(await fs.readFile(path.join(runtime, 'node_modules/@deepseek-ai', name, 'package.json'), 'utf8')).version, version);
 }
 const [{ Context, symbols }, { TypertGatewayService }, { ApprovalService }, { UserQuestionService }, { SessionStore }, { AgentRegistry }, { default: SessionQuery }, { default: Projections }, { createUserMessage, createToolResultMessage }] = await Promise.all([
-  load('cordis'), load('dsh-api-gateway'), load('dsh-user-approval'), load('dsh-user-questions'), load('dsh-session'), load('dsh-agent'), load('dsh-session-query'), load('dsh-session-projection'), load('dsh-llm'),
+  load('cordis'), load('dsh-api-gateway'), load('dsh-user-approval'), load('dsh-user-questions'), load(sessionStorePackage), load('dsh-agent'), load('dsh-session-query'), load('dsh-session-projection'), load('dsh-llm'),
 ]);
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-dsh-interaction-check-'));
 const ctx = new Context(), checks = {};
