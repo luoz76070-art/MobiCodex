@@ -11,7 +11,7 @@ import { build } from 'esbuild';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-inbox-entry-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet, InboxHistoryList } from './apps/mobile/src/features/intake/InboxSheet'; export { inboxStateLabel, inboxListFailure, inboxTime } from './apps/mobile/src/features/intake/inbox'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet, InboxHistoryList } from './apps/mobile/src/features/intake/InboxSheet'; export { inboxStateLabel, inboxListFailure, inboxTime, inboxDeleteFailure, inboxDeletedMessage, inboxDeleteQuestion } from './apps/mobile/src/features/intake/inbox'; export { ensureHttpOk } from './apps/mobile/src/features/connection/http'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'inbox-entry.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')],
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'inbox-entry.cjs'));
@@ -154,12 +154,45 @@ test('InboxSheet shows 最近存的 only with a loader; rows carry state, card, 
   for (const rule of ['.inbox-history {', '.inbox-history-item {', '.inbox-history-item.is-failed .inbox-history-state']) assert.ok(css.includes(rule), rule);
 });
 
-test('App wiring: the sheet lists recent entries from GET /api/inbox and a save notice offers 查看', async () => {
+test('App wiring: the sheet lists and deletes recent entries; a save notice offers 查看 and 撤回 on the computer it went to', async () => {
   const app = await read('apps/mobile/src/app/App.tsx');
   assert.match(app, /requestGet<\{ items\?: InboxItem\[\] \}>\(buildUrl\(normalizeEndpoint\(connection\.endpoint\), "\/api\/inbox"\), connection\.token, signal\)/);
   assert.match(app, /catch \(error\) \{ throw inboxListFailure\(error\); \}/);
-  assert.match(app, /loadHistory=\{loadInboxHistory\} focusHistory=\{inboxSheet\.history\}/);
-  assert.match(app, /error: false, view: true \}/);
+  assert.match(app, /loadHistory=\{loadInboxHistory\} onDelete=\{deleteInbox\} focusHistory=\{inboxSheet\.history\}/);
+  assert.match(app, /error: false, view: true,\n\s+withdraw: \{ endpoint: normalizeEndpoint\(connection\.endpoint\), token: connection\.token, file: saved\.fileName \} \}/);
   assert.match(app, /setInboxSheet\(\{ text: "", history: true \}\); \}\}>查看<\/button>/);
-  assert.match(app, /处理进度在「选择 Agent」页右上角的收件箱里看/);
+  assert.match(app, /onClick=\{\(\) => withdrawInbox\(withdrawTarget\)\}>撤回<\/button>/);
+  assert.match(app, /requestDelete<InboxDeleted>\(buildUrl\(target\.endpoint, `\/api\/inbox\/\$\{encodeURIComponent\(target\.file\)\}`\), target\.token, signal\)/);
+  assert.match(app, /catch \(error\) \{ throw inboxDeleteFailure\(error\); \}/);
+  assert.match(app, /onInboxSaved=\{inboxSaved\}/);
+  assert.match(app, /    onInboxSaved\(saved\);\n    onShareDone\(payload\.id\);/);
+});
+
+test('delete: the question, the result wording and failures (old gateway, entry already gone)', () => {
+  assert.equal(m.inboxDeleteQuestion({ workItemUid: null }), '删除这条？电脑上的脚本会撤回已经据它整理出的内容。');
+  assert.match(m.inboxDeleteQuestion({ workItemUid: 'u'.repeat(36) }), /，还没开始的事项卡会一起退回。$/);
+  assert.equal(m.inboxDeletedMessage({ card: null }), '已删除'); assert.equal(m.inboxDeletedMessage({ card: 'missing' }), '已删除');
+  assert.equal(m.inboxDeletedMessage({ card: 'returned' }, '已撤回'), '已撤回，事项卡也退回了');
+  assert.equal(m.inboxDeletedMessage({ card: 'kept' }), '已删除。事项卡已经开始处理，没有动它，请在「事项」里处理');
+  const thrown = fn => { try { fn(); } catch (error) { return error; } assert.fail('expected a throw'); };
+  const gone = thrown(() => m.ensureHttpOk(404, JSON.stringify({ error: 'inbox_entry_not_found' })));
+  assert.equal(gone.code, 'inbox_entry_not_found'); assert.equal(m.inboxDeleteFailure(gone).message, '这条已经不在收件箱里了');
+  const old = thrown(() => m.ensureHttpOk(404, JSON.stringify({ message: 'Route DELETE:/api/inbox/x not found', error: 'Not Found', statusCode: 404 })));
+  assert.equal(m.inboxDeleteFailure(old).message, '这台电脑的网关还不支持删除，请先更新电脑端');
+  assert.equal(m.inboxDeleteFailure(new Error('网络断了')).message, '网络断了');
+});
+
+test('最近存的 rows offer 删除 only when the sheet can delete; while one is deleting it says so and the others wait', () => {
+  const at = new Date(2026, 11, 19, 8, 43).toISOString();
+  const row = n => ({ file: `20261219T00430${n}Z-0000000${n}.json`, createdAt: at, preview: `https://example.test/${n}`, request: null, workItemUid: null, state: 'done', folder: 'done', detail: null, updatedAt: at });
+  const render = props => m.renderToStaticMarkup(m.createElement(m.InboxHistoryList, { items: [row(1), row(2)], ...props }));
+  assert.doesNotMatch(render(), /删除/);
+  const idle = render({ onDelete() {}, deleting: null });
+  assert.match(idle, /<button type="button" class="text-action inbox-history-delete" aria-label="删除：https:\/\/example.test\/1">删除<\/button>/);
+  assert.doesNotMatch(idle, /disabled/);
+  const busy = render({ onDelete() {}, deleting: row(2).file });
+  assert.equal((busy.match(/disabled=""/g) ?? []).length, 2);
+  assert.match(busy, /aria-label="删除：https:\/\/example.test\/2">正在删除…<\/button>/);
+  assert.match(busy, /aria-label="删除：https:\/\/example.test\/1">删除<\/button>/);
+  assert.ok(fsSync.readFileSync('apps/mobile/src/styles.css', 'utf8').includes('.inbox-history-delete {'));
 });

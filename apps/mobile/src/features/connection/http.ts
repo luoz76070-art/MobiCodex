@@ -171,7 +171,8 @@ export function ensureHttpOk(status: number, data?: unknown) {
   if (reason === "unknown_project") {
     throw Object.assign(new Error("这个项目在电脑上找不到了，请重新选择"), { status, code: reason });
   }
-  // The feedback panel words these itself.
+  // The inbox and the feedback panel word these themselves.
+  if (status !== 401 && typeof reason === "string" && /^inbox_[a-z_]{1,48}$/u.test(reason)) throw Object.assign(new Error(`HTTP ${status}`), { status, code: reason });
   if (status !== 401 && typeof reason === "string" && /^feedback_[a-z_]{1,48}$/u.test(reason)) throw Object.assign(new Error(`HTTP ${status}`), { status, code: reason });
   const voiceCode = typeof reason === "string" && Object.hasOwn(voiceErrors, reason) ? reason : undefined;
   const code = voiceCode ?? (status === 409 && typeof reason === "string" && Object.hasOwn(desktopErrors, reason) ? reason : undefined);

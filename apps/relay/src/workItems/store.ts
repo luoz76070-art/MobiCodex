@@ -148,6 +148,20 @@ export class WorkItemStore {
     });
   }
   /**
+   * Inbox delete: the card a share's request created is closed with it while nobody has started on it. Only capture
+   * cards can ever be deleted (the snapshot invariant older gateways also check), so this returns the card with the
+   * reason instead; the user can reopen it. A started or dispatched card is kept; a closed one needs nothing.
+   */
+  async withdrawInboxCard(uid: string, owner: string, guard: Guard): Promise<'returned' | 'kept' | 'missing'> {
+    uuid.parse(uid);
+    const entry = this.snapshot().entries.find(e => e.item.uid === uid);
+    if (!entry || entry.deleted || ['returned', 'done'].includes(entry.item.state)) return 'missing';
+    const item = entry.item;
+    if (item.state !== 'todo' || entry.everDispatched || item.currentAttempt.delivery !== 'none' || item.currentAttempt.channel || item.currentAttempt.sessionId) return 'kept';
+    await this.action(uid, 'return', '收件箱里的这条已删除', { mutationId: randomUUID(), expectedRevision: item.revision }, owner, guard);
+    return 'returned';
+  }
+  /**
    * W6 retention. Done/returned capture cards older than `days` (by their last transition) keep their text but lose their
    * images; uploads no live card references are removed after a day. Never touches todo/in_progress/to_verify cards.
    */
