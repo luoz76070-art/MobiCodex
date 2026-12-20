@@ -8,7 +8,7 @@
 在手机上跟进、回复、审批电脑上的 Codex、Claude Code、DeepSeek、CC Desk 和 OpenCode 会话。
 
 [![Android](https://img.shields.io/badge/Android-6.0%2B-3DDC84?logo=android&logoColor=white)](#下载)
-[![Version](https://img.shields.io/badge/version-0.4.7-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.4.8-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-MIT-555)](LICENSE)
 
 [下载](#下载) · [三步上手](#三步上手) · [支持的 Agent](#支持的-agent) · [更新说明](CHANGELOG.md) · [反馈问题](#反馈问题)
@@ -33,6 +33,7 @@ Agent 一跑就是几十分钟，中间常常要你点一下审批、回答一�
 - **额度用完不断档**：Codex 额度用完，在原线程里换个渠道接着做，上下文不丢。
 - **不用同一个 Wi-Fi**：电脑网关主动连接你自己的 HTTPS Broker，手机在哪都能连，消息不经过第三方服务。
 - **一部手机管多台电脑**：每台电脑一个网关，在「选择 Agent」页顶部切换电脑，能看到每台是否在线；其他电脑的任务完成、等你审批时照样提醒，通知标题带电脑名，点开就切过去。
+- **随手存进电脑**：从别的 App 分享、复制链接后切回来，或长按桌面图标点「存收件箱」，把链接和文字存进电脑上的收件箱，可以附一句要求；在「最近存的」里看处理进度。
 
 <p align="center">
   <img src="docs/images/screens/session-list.jpg" width="240" alt="会话列表：按项目分组，标题一行、时间和“电脑上开着”在第二行" />
@@ -59,9 +60,9 @@ Agent 一跑就是几十分钟，中间常常要你点一下审批、回答一�
 
 | 文件 | 说明 |
 | --- | --- |
-| [Android APK 0.4.7（下载页）](https://zyzlz.xin/mobile-codex/releases/android/preview/index.html) | Android 6.0+，可直接覆盖安装旧版 |
-| [GitHub Release](https://github.com/luoz76070-art/MobiCodex/releases/tag/mobicodex-v0.4.7) | 同一份源码由 GitHub Actions 构建，附校验值 |
-| [版本说明](releases/android/mobicodex/0.4.7/) | 本版内容、签名说明和安装步骤 |
+| [Android APK 0.4.8（下载页）](https://zyzlz.xin/mobile-codex/releases/android/preview/index.html) | Android 6.0+，可直接覆盖安装旧版 |
+| [GitHub Release](https://github.com/luoz76070-art/MobiCodex/releases/tag/mobicodex-v0.4.8) | 同一份源码由 GitHub Actions 构建，附校验值 |
+| [版本说明](releases/android/mobicodex/0.4.8/) | 本版内容、签名说明和安装步骤 |
 
 装好以后在「设置 → 应用更新」检查更新。只改界面的更新会在后台下载，下次打开时生效，不用重装。
 
