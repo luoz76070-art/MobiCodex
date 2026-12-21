@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, Inbox, ListTodo, Menu, Settings } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronLeft, Inbox, ListTodo, Menu, Settings } from "lucide-react";
 import { AgentIcon } from "../features/agents/AgentIcon";
 
 type WorkspaceHeaderProps = {
@@ -15,9 +15,10 @@ type WorkspaceHeaderProps = {
   onOpenSettings: () => void;
   /** 「存收件箱」(#77); only the Agent picker shows it. */
   onOpenInbox?: () => void;
+  onOpenKnowledge?: () => void;
 };
 
-export function WorkspaceHeader({ agentId, title, subtitle, project, connection, leading, leadingLabel, onLeading, onSwitchAgent, onOpenItems, onOpenSettings, onOpenInbox }: WorkspaceHeaderProps) {
+export function WorkspaceHeader({ agentId, title, subtitle, project, connection, leading, leadingLabel, onLeading, onSwitchAgent, onOpenItems, onOpenSettings, onOpenInbox, onOpenKnowledge }: WorkspaceHeaderProps) {
   const titleContent = <>
     <span className="agent-glyph"><AgentIcon id={agentId} size={18} /></span>
     <span className="workspace-switch-text">
@@ -26,7 +27,7 @@ export function WorkspaceHeader({ agentId, title, subtitle, project, connection,
     </span>
     {onSwitchAgent && <ChevronDown className="workspace-switch-arrow" size={14} aria-hidden="true" />}
   </>;
-  return <header className={`topbar workspace-header glass-surface${onOpenInbox ? " with-inbox" : ""}`}>
+  return <header className={`topbar workspace-header glass-surface${onOpenInbox ? " with-inbox" : ""}${onOpenKnowledge ? " with-knowledge" : ""}`}>
     {leading === "none" ? <span aria-hidden="true" /> : <button type="button" className="icon-button" onClick={onLeading} aria-label={leadingLabel} title={leadingLabel}>
       {leading === "menu" ? <Menu size={22} /> : <ChevronLeft size={21} />}
     </button>}
@@ -35,6 +36,7 @@ export function WorkspaceHeader({ agentId, title, subtitle, project, connection,
         aria-label={`${title}${connection ? `，${connection.label}` : ""}${project ? `，项目 ${project}` : ""}，点按切换 Agent`}>{titleContent}</button>
       : <div className="workspace-switch static">{titleContent}</div>}</div>
     {onOpenInbox && <button type="button" className="icon-button" onClick={onOpenInbox} aria-label="存收件箱" title="存收件箱"><Inbox size={18} /></button>}
+    {onOpenKnowledge && <button type="button" className="icon-button" onClick={onOpenKnowledge} aria-label="问知识库" title="问知识库"><BookOpen size={18} /></button>}
     <button type="button" className="icon-button" onClick={onOpenItems} aria-label="事项" title="事项"><ListTodo size={18} /></button>
     <button type="button" className="icon-button" onClick={onOpenSettings} aria-label="设置" title="设置"><Settings size={18} /></button>
   </header>;

@@ -42,6 +42,7 @@ import { registerVoiceRoutes } from "./voiceRoutes.js";
 import { gatewayBuildId, type createGatewayDiagnostics } from "../gateway/diagnostics.js";
 import { KeepAwake, type KeepAwakePorts } from "../gateway/keepAwake.js";
 import { monitorKeepAwake } from "../gateway/keepAwakeMonitor.js";
+import { registerKnowledgeRoutes } from "./knowledgeRoutes.js";
 
 export type RelayServerOptions = {
   config?: RelayConfig;
@@ -203,6 +204,7 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   registerFeedbackRoutes(app, { dataDirectory: config.dataDirectory ?? path.dirname(defaultGatewayConfigPath()), owners, devices,
     github: config.feedback?.github, hide: [config.token, ...(config.feedbackHide ?? [])], issueClient: options.services?.feedbackIssues });
   registerVoiceRoutes(app, { owners, devices, credentials: voiceCredentials, service: voice });
+  registerKnowledgeRoutes(app, { config: config.knowledgeBase, owners, devices });
   if (config.claude && claudeBridge) registerClaudeBridgeRoutes(app, claudeBridge);
 
   if (options.gateway) {

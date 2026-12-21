@@ -2514,6 +2514,7 @@ input, textarea { caret-color: var(--signal); }
 .workspace-switch.static { cursor: default; }
 .workspace-header { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; flex-shrink: 0; gap: var(--space-4); padding-inline: var(--space-12); }
 .workspace-header.with-inbox { grid-template-columns: 44px minmax(0, 1fr) 44px 44px 44px; }
+.workspace-header.with-knowledge { grid-template-columns: 44px minmax(0, 1fr) repeat(5, 44px); }
 .workspace-header > .icon-button { width: 44px; height: 44px; flex-shrink: 0; }
 .workspace-header .workspace-switch { width: 100%; }
 .workspace-switch-arrow { flex-shrink: 0; color: var(--muted); }
@@ -2590,6 +2591,22 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .project-choice[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); }
 /* The sheet takes focus only so screen readers land on it; its buttons keep their own focus ring. */
 .intake-sheet:focus { outline: none; }
+.knowledge-sheet { display: grid; gap: var(--space-12); }
+.knowledge-ask { display: grid; gap: var(--space-8); }
+.knowledge-ask textarea { width: 100%; min-height: 72px; padding: var(--space-12); border: 1px solid var(--hairline); border-radius: var(--radius-16); background: var(--panel-soft); color: var(--text); font: inherit; line-height: 1.6; resize: vertical; }
+.knowledge-error { color: var(--danger, #a33); }
+.knowledge-answer p { white-space: pre-wrap; line-height: 1.7; }
+.knowledge-citation { padding: 0 var(--space-4); border: 0; border-radius: var(--radius-8); background: var(--accent-soft, #f1dfb0); color: inherit; font: inherit; cursor: pointer; }
+.knowledge-sources { display: grid; gap: var(--space-8); }
+.knowledge-source { display: grid; gap: var(--space-4); padding: var(--space-12); border: 1px solid var(--hairline); border-radius: var(--radius-16); background: var(--panel-soft); color: inherit; text-align: left; font: inherit; }
+.knowledge-source.cited { border-color: var(--accent, #a57418); background: var(--accent-soft, #f1dfb0); }
+.knowledge-source span { color: var(--muted); font-size: var(--font-size-13); }
+.knowledge-history { display: grid; gap: var(--space-8); }
+.knowledge-history-item { display: flex; gap: var(--space-8); align-items: center; justify-content: space-between; border-bottom: 1px solid var(--hairline); padding: var(--space-8) 0; }
+.knowledge-history-item > button:first-child { flex: 1; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; }
+.knowledge-note-scrim { position: fixed; inset: 0; z-index: 2; display: grid; place-items: center; padding: var(--space-16); background: rgb(0 0 0 / 42%); }
+.knowledge-note pre { max-height: 55dvh; overflow: auto; white-space: pre-wrap; font: inherit; line-height: 1.6; }
+.knowledge-note-highlight { background: var(--accent-soft, #f1dfb0); }
 .intake-sheet p { margin: 0; color: var(--muted); }
 .intake-text { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .intake-images { display: flex; gap: var(--space-8); overflow-x: auto; }
@@ -2609,3 +2626,5 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .inbox-history-item.is-done .inbox-history-state { color: var(--ok); }
 .inbox-history-item.is-failed .inbox-history-state { color: var(--danger); }
 .inbox-history-delete { justify-self: end; }
+
+.knowledge-text-action { border: 0; background: transparent; color: var(--accent, var(--text)); font: inherit; cursor: pointer; }

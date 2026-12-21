@@ -12,6 +12,19 @@ import { feedbackConfigSchema } from "../feedback/github.js";
 import { isInboxDir } from "../inbox/inbox.js";
 
 const absolutePath = z.string().refine(value => path.isAbsolute(value));
+const localUrl = z.string().url().refine(value => {
+  try { const url = new URL(value); return url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname) && !url.username && !url.password && !url.search && !url.hash; } catch { return false; }
+});
+const knowledgeBaseSchema = z.object({
+  searchUrl: localUrl,
+  source: z.string().trim().min(1).optional(),
+  notePrefix: z.string().min(1).refine(value => value.startsWith("~/") || path.isAbsolute(value)),
+  modelUrl: localUrl,
+  model: z.string().trim().min(1).max(200),
+  apiKeyFile: z.string().refine(value => value.startsWith("~/") || path.isAbsolute(value)).optional(),
+  reasoningEffort: z.enum(["off", "low", "medium"]).default("low"),
+  k: z.number().int().min(1).max(12).default(8),
+}).strict();
 const secret = z.string().min(32).max(512);
 const brokerSchema = z.object({ brokerUrl: z.string(), relayId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/), relaySecret: secret }).strict();
 const schema = z.object({
@@ -26,6 +39,7 @@ const schema = z.object({
   keepAwake: z.boolean().default(true),
   feedback: feedbackConfigSchema.optional(),
   inboxDir: z.string().trim().min(1).refine(isInboxDir).optional(),
+  knowledgeBase: knowledgeBaseSchema.optional(),
 }).strict();
 export type ManagedConfig = z.infer<typeof schema>;
 

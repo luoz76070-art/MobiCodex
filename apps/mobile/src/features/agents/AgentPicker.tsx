@@ -13,9 +13,9 @@ import { deviceRevokedMessage } from "../connection/authorization";
 import { loadWorkspaceCache } from "../threads/cache";
 import type { AgentSession } from "./types";
 
-export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onOpenSettings, onOpenInbox, computerSwitcher }: {
+export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onOpenSettings, onOpenInbox, onOpenKnowledge, computerSwitcher }: {
   computerSwitcher: React.ReactNode;
-  endpoint: string; token: string; scope: string; onSelect: (agentId: string) => void; onOpenItems: () => void; onOpenSettings: () => void; onOpenInbox?: () => void;
+  endpoint: string; token: string; scope: string; onSelect: (agentId: string) => void; onOpenItems: () => void; onOpenSettings: () => void; onOpenInbox?: () => void; onOpenKnowledge?: () => void;
 }) {
   const [agents, setAgents] = useState<Agent[]>([codexAgent]);
   const [summaries, setSummaries] = useState<Record<string, AgentSummary>>({});
@@ -52,7 +52,7 @@ export function AgentPicker({ endpoint, token, scope, onSelect, onOpenItems, onO
     } finally { if (!current.signal.aborted) setLoading(false); }
   }
   return <main className="agent-workspace">
-    <WorkspaceHeader agentId="" title="选择 Agent" subtitle="同一连接，分别管理会话" leading="none" leadingLabel="" onLeading={() => {}} onOpenItems={onOpenItems} onOpenSettings={onOpenSettings} onOpenInbox={onOpenInbox} />
+    <WorkspaceHeader agentId="" title="选择 Agent" subtitle="同一连接，分别管理会话" leading="none" leadingLabel="" onLeading={() => {}} onOpenItems={onOpenItems} onOpenSettings={onOpenSettings} onOpenInbox={onOpenInbox} onOpenKnowledge={onOpenKnowledge} />
     {computerSwitcher}
     {(revoked || error) && <SystemNotice error>{revoked ? deviceRevokedMessage : error}</SystemNotice>}
     <PullToRefresh className="agent-session-list" onRefresh={loadAgents}>

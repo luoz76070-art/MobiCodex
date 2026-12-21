@@ -6,6 +6,7 @@ import { deepSeekConfigSchema, type DeepSeekConfig } from "./agents/deepSeekProt
 import type { CcDeskConfig } from "./agents/ccDeskProtocol.js";
 import type { ClaudeCliConfig } from "./agents/claudeCliAdapter.js";
 import type { FeedbackConfig } from "./feedback/github.js";
+import type { KnowledgeBaseConfig } from "./knowledge/client.js";
 
 export type RelayConfig = {
   host: string;
@@ -29,6 +30,7 @@ export type RelayConfig = {
   retentionDays?: number;
   /** Share inbox directory (absolute or `~/…`); defaults to `<dataDirectory>/inbox`, else `<defaultCwd>/.mobile-codex/inbox`. */
   inboxDir?: string;
+  knowledgeBase?: KnowledgeBaseConfig;
 };
 
 export function loadConfig(): RelayConfig {
