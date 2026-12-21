@@ -21,6 +21,7 @@ import { useIntake } from '../features/intake/useIntake';
 import { ShareSheet, type ShareAction } from '../features/intake/ShareSheet';
 import { inboxBody, inboxDeletedMessage, inboxDeleteFailure, inboxFailure, inboxListFailure, inboxSavedMessage, type InboxDeleted, type InboxItem, type InboxSaved } from '../features/intake/inbox';
 import { InboxSheet } from '../features/intake/InboxSheet';
+import { KnowledgeSheet } from '../features/knowledge/KnowledgeSheet';
 import { clipboardPreview, inboxTextBody, rememberClipboard } from '../features/intake/inboxEntry';
 import { readClipboardSoon, useClipboardOffer } from '../features/intake/useClipboardOffer';
 import { useDeviceRevoked } from "../features/connection/useDeviceRevoked";
@@ -105,6 +106,7 @@ export function App() {
   const targetOpened = useCallback(() => setOpenedTarget(null), []);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [inboxSheet, setInboxSheet] = useState<{ text: string; history?: boolean } | null>(null);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [inboxNotice, setInboxNotice] = useState<{ text: string; error: boolean; view?: boolean; withdraw?: InboxTarget } | null>(null);
 
   // App-wide, not per page: since #42 a cold start opens the Agent picker, and a UI update that never
@@ -318,7 +320,7 @@ export function App() {
     <BackLayer open={itemsOpen} close={() => setItemsOpen(false)} priority={205}><WorkItemsPage open={itemsOpen} onClose={() => setItemsOpen(false)} onNew={() => { setOpenItemUid(null); setCaptureOpen(true); }} onOpenItem={uid => { setOpenItemUid(uid); setCaptureOpen(true); }} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} /></BackLayer>
     <BackLayer open={captureOpen} close={() => { setCaptureOpen(false); setInitialDraft(undefined); }} priority={210}><CapturePanel initialDraft={initialDraft} itemUid={openItemUid} onOpenTarget={openHandoffTarget} open={captureOpen} onClose={() => { setCaptureOpen(false); setInitialDraft(undefined); }} key={`capture:${scope}:${connection.token}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></BackLayer>
     {navigation.level === "picker"
-      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} onOpenInbox={() => setInboxSheet({ text: "" })}
+      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} onOpenInbox={() => setInboxSheet({ text: "" })} onOpenKnowledge={() => setKnowledgeOpen(true)}
           computerSwitcher={<ComputerSwitcher manager={manager} onSelect={switchComputer} onAdd={() => { setAddingComputer(true); setSettingsOpen(true); }} />} />
       : navigation.agentId !== "codex"
         ? <React.Suspense fallback={<main className="agent-workspace"><p className="inline-loading">正在打开 Agent…</p></main>}><AgentWorkspace navigation={navigation} onNavigate={navigate} onBack={requestNavigationBack} onOpenAgents={() => navigate(agentPicker())} onOpenSettings={openComputerSettings} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={`${scope}:${navigation.agentId}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></React.Suspense>
@@ -332,7 +334,8 @@ export function App() {
         <button type="button" className="action-button" onClick={recoveredVoice.dismiss}>关闭提示</button>
       </section></div>, document.body)}</BackLayer>
     {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
-      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
+      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}
+    {knowledgeOpen && createPortal(<KnowledgeSheet computer={profileDisplayName(connection)} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onClose={() => setKnowledgeOpen(false)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";

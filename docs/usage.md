@@ -300,3 +300,26 @@ dist-apk\mobile-codex-debug.apk
 - Desktop 当前窗口已接入 IPC 控制首版，但仍依赖 Desktop 当前窗口拥有该 thread；忙碌 turn 的真实打断/引导需要手机真机点击验证。
 - Relay/手机自己发起的 turn 已支持 SSE 推送式实时输出、轮询兜底、引导和打断。
 - 手机审批 UI 已完成首版，命令审批已实测通过；文件/权限审批走同一通道，仍需要更多真机场景验证。
+
+## 知识库问答
+
+网关可以连接本机的知识库检索服务和 OpenAI 兼容的本地模型。`gateway.json` 的 `knowledgeBase` 是可选配置，示例：
+
+```json
+{
+  "knowledgeBase": {
+    "searchUrl": "http://127.0.0.1:9000",
+    "source": "notes",
+    "notePrefix": "~/notes/",
+    "modelUrl": "http://127.0.0.1:9001/v1",
+    "model": "local-model",
+    "apiKeyFile": "~/.config/local-model/key",
+    "reasoningEffort": "low",
+    "k": 8
+  }
+}
+```
+
+`searchUrl` 和 `modelUrl` 只接受本机 HTTP 地址。`notePrefix` 限制手机查看原文的路径范围。`apiKeyFile` 可选，权限对组或其他用户可读时不会发送 Authorization。手机在“选择 Agent”页的书本按钮打开“问知识库”，回答中的编号可以打开对应笔记原文。
+
+一次只回答一个问题，上一个没答完时再问会提示稍等。网关把最相关的片段（合计不超过 9000 字）连同问题交给模型，模型只能依据这些片段回答，每个结论后标 [编号]。找不到相关笔记时不调用模型，直接回答没有找到。问答记录只存在手机上，每台电脑最近 20 条；网关日志不记录问题和回答。
