@@ -171,9 +171,10 @@ export function ensureHttpOk(status: number, data?: unknown) {
   if (reason === "unknown_project") {
     throw Object.assign(new Error("这个项目在电脑上找不到了，请重新选择"), { status, code: reason });
   }
-  // The inbox and the feedback panel word these themselves.
+  // The inbox, the feedback panel and 问知识库 word these themselves.
   if (status !== 401 && typeof reason === "string" && /^inbox_[a-z_]{1,48}$/u.test(reason)) throw Object.assign(new Error(`HTTP ${status}`), { status, code: reason });
   if (status !== 401 && typeof reason === "string" && /^feedback_[a-z_]{1,48}$/u.test(reason)) throw Object.assign(new Error(`HTTP ${status}`), { status, code: reason });
+  if (status !== 401 && typeof reason === "string" && /^kb_[a-z_]{1,48}$/u.test(reason)) throw Object.assign(new Error(`HTTP ${status}`), { status, code: reason });
   const voiceCode = typeof reason === "string" && Object.hasOwn(voiceErrors, reason) ? reason : undefined;
   const code = voiceCode ?? (status === 409 && typeof reason === "string" && Object.hasOwn(desktopErrors, reason) ? reason : undefined);
   const detail = voiceCode ? voiceErrors[voiceCode] : code ? desktopErrors[code] : status === 409 ? "会话或提交状态发生冲突，请刷新会话并核对消息记录。" : undefined;

@@ -335,7 +335,7 @@ export function App() {
       </section></div>, document.body)}</BackLayer>
     {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
       onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}
-    {knowledgeOpen && createPortal(<KnowledgeSheet endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onClose={() => setKnowledgeOpen(false)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
+    {knowledgeOpen && createPortal(<KnowledgeSheet computer={profileDisplayName(connection)} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onClose={() => setKnowledgeOpen(false)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
 const desktopViewOnlyText = "电脑上的 Codex 没有开放手机控制，这个桌面会话暂时只能查看";

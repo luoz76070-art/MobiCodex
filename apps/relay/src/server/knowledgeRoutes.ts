@@ -40,7 +40,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, context: { config?
         catch (error) { if ((error as { timeout?: boolean }).timeout) return reply.code(504).send({ error: "kb_timeout" }); return reply.code(502).send({ error: "kb_search_failed" }); }
         if (!blocks.length) return { answer: "知识库里没有找到相关内容。", sources: [], cited: [], model: context.config.model, elapsedMs: Date.now() - started };
         let answer;
-        try { answer = await callKnowledgeModel(context.config, knowledgePrompt(blocks)); }
+        try { answer = await callKnowledgeModel(context.config, knowledgePrompt(question, blocks)); }
         catch (error) { if ((error as { timeout?: boolean }).timeout) return reply.code(504).send({ error: "kb_timeout" }); return reply.code(502).send({ error: "kb_model_failed" }); }
         const cited = citedSources(answer, blocks.length);
         const sources = blocks.map((block, index) => ({ n: index + 1, title: block.title, heading: block.heading, path: block.path, startLine: block.startLine, endLine: block.endLine, excerpt: block.excerpt }));

@@ -36,7 +36,7 @@ export type KnowledgeBlock = {
   excerpt: string;
 };
 
-export const knowledgeSystemPrompt = "你是用户个人知识库的问答助手。只根据下面编号的笔记片段回答，用中文，简洁直接，尽量 300 字以内。每个结论后用 [编号] 标出依据的片段，可以多个。片段里没有答案时，直接说“知识库里没有找到相关内容”，并说明缺什么，不要编造，也不要用片段以外的常识补全。";
+export const knowledgeSystemPrompt = "你是用户个人知识库的问答助手。只根据下面编号的笔记片段回答，用中文，简洁直接，尽量 300 字以内。每个结论后用 [编号] 标出依据的片段，可以多个。片段里没有答案时，直接说“知识库里没有找到相关内容”，并说明缺什么，不要编造，也不要用片段以外的常识补全。用纯文本回答，不要用 Markdown 符号（比如 ** 和 #），要分点就写「1.」「2.」。";
 
 export function expandConfiguredPath(value: string) {
   return value.startsWith("~/") ? path.join(os.homedir(), value.slice(2)) : value;
@@ -120,22 +120,28 @@ export async function callKnowledgeModel(config: KnowledgeBaseConfig, prompt: st
   return content;
 }
 
+/**
+ * Joins touching or overlapping chunks of the same note into one block, then orders the blocks by their best search rank,
+ * so the 9000-character budget drops the least relevant blocks, not the ones whose path sorts last.
+ */
 export function mergeSearchResults(results: SearchResult[]) {
   const sorted = results
+    .map((item, rank) => ({ ...item, rank }))
     .filter(item => typeof item.path === "string" && Number.isInteger(item.start_line) && Number.isInteger(item.end_line))
     .map(item => ({ ...item, title: item.title || path.basename(item.path).replace(/\.[^.]+$/u, ""), heading: item.heading || "" }))
     .sort((a, b) => a.path.localeCompare(b.path) || a.start_line - b.start_line || a.end_line - b.end_line);
-  const merged: SearchResult[] = [];
+  const merged: Array<SearchResult & { rank: number }> = [];
   for (const item of sorted) {
     const previous = merged.at(-1);
     if (previous && previous.path === item.path && item.start_line <= previous.end_line + 1) {
       previous.end_line = Math.max(previous.end_line, item.end_line);
+      previous.rank = Math.min(previous.rank, item.rank);
       if (!previous.heading && item.heading) previous.heading = item.heading;
       continue;
     }
     merged.push({ ...item });
   }
-  return merged;
+  return merged.sort((a, b) => a.rank - b.rank).map(({ rank: _rank, ...item }) => item);
 }
 
 export async function loadKnowledgeBlocks(config: KnowledgeBaseConfig, results: SearchResult[]) {
@@ -144,24 +150,32 @@ export async function loadKnowledgeBlocks(config: KnowledgeBaseConfig, results: 
   for (const result of mergeSearchResults(results)) {
     if (total >= 9000) break;
     const read = await readKnowledge(config, result.path, result.start_line, result.end_line);
+    if (typeof read?.text !== "string") continue;
     const remaining = 9000 - total;
     const text = read.text.slice(0, Math.min(1500, remaining));
-    if (!text) continue;
-    blocks.push({ path: result.path, title: result.title || path.basename(result.path).replace(/\.[^.]+$/u, ""), heading: result.heading || "", startLine: result.start_line, endLine: result.end_line, text, excerpt: text.slice(0, 300) });
+    if (!text.trim()) continue;
+    const startLine = Number.isInteger(read.start_line) ? read.start_line : result.start_line;
+    // A cut block cites only the lines it kept.
+    const endLine = text.length < read.text.length ? startLine + text.split("\n").length - 1 : Number.isInteger(read.end_line) ? read.end_line : result.end_line;
+    blocks.push({ path: result.path, title: result.title || path.basename(result.path).replace(/\.[^.]+$/u, ""), heading: result.heading || "", startLine, endLine, text, excerpt: text.slice(0, 300) });
     total += text.length;
   }
   return blocks;
 }
 
-export function knowledgePrompt(blocks: KnowledgeBlock[]) {
-  return blocks.map((block, index) => `[${index + 1}] 《${block.title}》› ${block.heading || "正文"}（第 ${block.startLine}-${block.endLine} 行）\n${block.text}`).join("\n\n");
+export function knowledgePrompt(question: string, blocks: KnowledgeBlock[]) {
+  const notes = blocks.map((block, index) => `[${index + 1}] 《${block.title}》› ${block.heading || "正文"}（第 ${block.startLine}-${block.endLine} 行）\n${block.text}`).join("\n\n");
+  return `问题：${question}\n\n笔记片段：\n\n${notes}`;
 }
 
 export function citedSources(answer: string, count: number) {
   const cited = new Set<number>();
-  for (const match of answer.matchAll(/\[(\d+)\]/gu)) {
-    const number = Number(match[1]);
-    if (number >= 1 && number <= count) cited.add(number);
+  // "[1]", "[1][2]", "[1, 2]" and "[1、2]" all cite.
+  for (const match of answer.matchAll(/\[(\d{1,2}(?:\s*[,，、]\s*\d{1,2})*)\]/gu)) {
+    for (const value of match[1].split(/\s*[,，、]\s*/u)) {
+      const number = Number(value);
+      if (number >= 1 && number <= count) cited.add(number);
+    }
   }
   return [...cited].sort((a, b) => a - b);
 }

@@ -70,6 +70,11 @@ jobs:
           set -o pipefail
           pnpm test:verification 2>&1 | tee ci-artifacts/quality/test-verification.log
 
+      - name: Run knowledge base regression
+        run: |
+          set -o pipefail
+          pnpm test:knowledge 2>&1 | tee ci-artifacts/quality/test-knowledge.log
+
       - name: Run message reconciliation regression
         run: |
           set -o pipefail

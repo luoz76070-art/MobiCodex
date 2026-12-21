@@ -58,3 +58,31 @@ test('knowledge: model timeout maps to kb_timeout and unreadable key file is omi
   try { const response = await f.request('POST', '/api/kb/ask', { question: '无 key' }, f.token); assert.equal(response.statusCode, 200); }
   finally { globalThis.fetch = originalFetch; }
 });
+
+test('knowledge: the question reaches the model, blocks keep search rank, cut blocks cite only kept lines', async t => {
+  let prompt = '';
+  const search = await server((req, res) => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/search') return res.end(JSON.stringify({ results: [
+      { path: '~/notes/b.md', title: 'B', heading: '要点', start_line: 1, end_line: 1 },
+      { path: '~/notes/a.md', title: 'A', heading: '一', start_line: 1, end_line: 10 },
+      { path: '~/notes/a.md', title: 'A', heading: '一', start_line: 11, end_line: 30 },
+    ] }));
+    const query = new URL(req.url, 'http://local').searchParams;
+    if (query.get('path') === '~/notes/b.md') return res.end(JSON.stringify({ path: '~/notes/b.md', start_line: 1, end_line: 1, text: 'B 的内容' }));
+    res.end(JSON.stringify({ path: '~/notes/a.md', start_line: 1, end_line: 30, text: Array.from({ length: 30 }, () => 'x'.repeat(100)).join('\n') }));
+  });
+  const model = await server((req, res) => {
+    let body = ''; req.on('data', chunk => { body += chunk; });
+    req.on('end', () => { prompt = JSON.parse(body).messages[1].content; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ choices: [{ message: { content: '结论 [1, 2]，另见 [2、9]' } }] })); });
+  });
+  t.after(() => { search.close(); model.close(); });
+  const f = await fixture(t, base(url(search), url(model)));
+  const body = (await f.request('POST', '/api/kb/ask', { question: '哪个更重要' }, f.token)).json();
+  assert.match(prompt, /^问题：哪个更重要\n/u);
+  assert.ok(prompt.indexOf('[1] 《B》') < prompt.indexOf('[2] 《A》'), 'best-ranked note first');
+  assert.deepEqual(body.sources.map(source => source.title), ['B', 'A']);
+  assert.deepEqual(body.cited, [1, 2]);
+  assert.equal(body.sources[1].startLine, 1);
+  assert.equal(body.sources[1].endLine, 15, '1500 characters keep 15 of the 30 lines');
+});
