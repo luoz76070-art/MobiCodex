@@ -13,6 +13,7 @@ import { chooseFeedbackTarget, collectFeedbackContext, feedbackIssueUrl, feedbac
 import { lastFeedbackError, observeFeedbackErrors } from './lastError';
 import { createFeedbackSender, feedbackQueueStorage, feedbackRejectionText, feedbackRequeueLabel, requeueRejectedFeedback, type QueuedFeedback } from './queue';
 import './feedback.css';
+import { PageRow } from '../../shared/Page';
 
 type Props = { scope: string; endpoint: string; token: string; navigation: Navigation; page: string };
 export function FeedbackHost({ scope, endpoint, token, navigation, page }: Props) {
@@ -223,12 +224,10 @@ export function FeedbackSheet({ scope, endpoint, token, options, context, queued
       {notice && <p role="status">{notice}</p>}{(error || storageError) && <p role="alert">{error || storageError}</p>}
       <section aria-label="我的反馈"><h3>我的反馈</h3><p>已提交、已修复或不处理的反馈，7 天没有变化后会从电脑上自动清理。</p><button type="button" className="text-button" onClick={() => window.dispatchEvent(new Event('mobicodex-feedback-retry'))}>刷新状态 / 重试补发</button>
         {listError && <p role="status">{listError}</p>}{queued.length > 0 && deliveryError && <p role="status">{deliveryError}</p>}
-        {queued.filter(entry => !entry.rejected && !items.some(item => item.clientId === entry.input.clientId)).map(entry => <p key={entry.input.clientId}>{entry.input.text.slice(0, 80)} · 待发送（已保存在手机）</p>)}
-        {queued.filter(entry => entry.rejected).map(entry => <p key={entry.input.clientId}>{entry.input.text.slice(0, 80)} · 电脑拒收：{feedbackRejectionText(entry)}，不再自动重发
-          {requeue && <button type="button" className="text-button" onClick={() => void requeue(entry.input.clientId)}>{feedbackRequeueLabel(entry)}</button>}
-          {discard && <button type="button" className="text-button" onClick={() => void discard(entry.input.clientId)}>删除</button>}</p>)}
+        {queued.filter(entry => !entry.rejected && !items.some(item => item.clientId === entry.input.clientId)).map(entry => <PageRow key={entry.input.clientId} trailing="待发送">{entry.input.text.slice(0, 80)}</PageRow>)}
+        {queued.filter(entry => entry.rejected).map(entry => <PageRow key={entry.input.clientId} trailing={<>{feedbackRejectionText(entry)}{requeue && <button type="button" className="text-button" onClick={() => void requeue(entry.input.clientId)}>{feedbackRequeueLabel(entry)}</button>}{discard && <button type="button" className="text-button" onClick={() => void discard(entry.input.clientId)}>删除</button>}</>}>{entry.input.text.slice(0, 80)}</PageRow>)}
         {items.map(item => { const url = feedbackIssueUrl(item.status), status = feedbackStatusText(item.status, item.target);
-          return <p key={item.id}>{item.text.slice(0, 80)} · {url ? <a href={url} target="_blank" rel="noreferrer">{status}</a> : status}</p>; })}
+          return <PageRow key={item.id} trailing={url ? <a href={url} target="_blank" rel="noreferrer">{status}</a> : status}>{item.text.slice(0, 80)}</PageRow>; })}
         {!queued.length && !items.length && !listError && <p>还没有反馈。</p>}
       </section>
     </section>
