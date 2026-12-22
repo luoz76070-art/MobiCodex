@@ -77,24 +77,25 @@ test('summary line for each state', () => {
   assert.equal(m.summaryLine(m.checkingSummary), ''); assert.equal(m.summaryLine(undefined), '');
   assert.match(m.summaryLine(m.offlineSummary), /连不上/);
 });
-test('picker row shows icon, name, status and meta', () => {
+test('#84 home tile shows icon, name and session count, and says the rest to screen readers', () => {
   const html = m.renderToStaticMarkup(m.createElement(m.AgentPickRow, { id: 'claude', label: 'Claude Code', description: '说明', now,
-    summary: m.summarizeSessions([{ updatedAt: new Date(now - 120_000).toISOString() }], false), onOpen() {} }));
-  assert.match(html, /^<button type="button" class="agent-session-row agent-pick-row"><span class="agent-glyph"><svg[^>]*lucide-feather/);
-  assert.match(html, /<strong>Claude Code<\/strong><span class="agent-pick-status online">在线<\/span>/);
-  assert.match(html, /<small class="agent-pick-meta"><span>1 个会话<\/span> · <span>最近活动 2 分钟前<\/span><\/small>/);
-  const checking = m.renderToStaticMarkup(m.createElement(m.AgentPickRow, { id: 'x', label: 'X', description: 'd', summary: undefined, onOpen() {} }));
-  assert.match(checking, /agent-pick-status checking">检测中/); assert.doesNotMatch(checking, /agent-pick-meta/);
+    summary: m.summarizeSessions([{ updatedAt: new Date(now - 120_000).toISOString() }], true), onOpen() {} }));
+  assert.match(html, /^<button type="button" class="agent-tile" title="说明" aria-label="Claude Code，在线，1\+ 个会话 · 最近活动 2 分钟前"><span class="agent-glyph" data-agent="claude"><svg[^>]*lucide-feather/);
+  assert.match(html, /<strong>Claude Code<\/strong><small class="agent-tile-status online">1\+ 个会话<\/small>/);
+  const tile = summary => m.renderToStaticMarkup(m.createElement(m.AgentPickRow, { id: 'x', label: 'X', description: 'd', summary, onOpen() {} }));
+  assert.match(tile(undefined), /agent-tile-status checking">检测中/);
+  assert.match(tile(m.offlineSummary), /aria-label="X，离线，暂时连不上，点开查看原因"[^]*agent-tile-status offline">离线/);
+  assert.match(tile(m.disabledSummary), /agent-tile-status disabled">未启用/);
 });
-test('#39 list time: 刚刚, HH:mm today, 昨天, MM-DD this year, the year before that', () => {
+test('#39 list time: 刚刚, HH:mm today, 昨天, M月D日 this year, the year before that', () => {
   const at = (...parts) => new Date(...parts).toISOString(), now = new Date(2026, 10, 18, 9, 5).getTime();
   assert.equal(m.formatListTime(at(2026, 10, 18, 9, 4, 30), now), '刚刚');
   assert.equal(m.formatListTime(at(2026, 10, 18, 0, 3), now), '00:03');
   assert.equal(m.formatListTime(at(2026, 10, 17, 23, 29), now), '昨天');
   assert.equal(m.formatListTime(at(2026, 10, 17, 0, 0), now), '昨天');
-  assert.equal(m.formatListTime(at(2026, 10, 16, 23, 59), now), '11-16');
-  assert.equal(m.formatListTime(at(2026, 0, 2, 8, 0), now), '01-02');
-  assert.equal(m.formatListTime(at(2025, 11, 31, 8, 0), now), '2025-12-31');
+  assert.equal(m.formatListTime(at(2026, 10, 16, 23, 59), now), '11月16日');
+  assert.equal(m.formatListTime(at(2026, 0, 2, 8, 0), now), '1月2日');
+  assert.equal(m.formatListTime(at(2025, 11, 31, 8, 0), now), '2025年12月31日');
   assert.equal(m.formatListTime('', now), ''); assert.equal(m.formatListTime('bad', now), '');
 });
 test('#39 session row: one-line title, muted time line, where it is open', () => {
@@ -117,6 +118,6 @@ test('picker lists Codex and other Agents through the same navigation callback',
   assert.match(source, /\?range=recent/);
   assert.match(source, /agents.map\(agent => <AgentPickRow/);
   assert.match(source, /onOpen={\(\) => onSelect\(agent.id\)}/);
-  assert.match(source, /leading="none"/);
+  assert.match(source, /<HomeAttention [^>]*onOpen={onOpenSession}/);
   assert.doesNotMatch(source, /onBack|返回 Codex/);
 });

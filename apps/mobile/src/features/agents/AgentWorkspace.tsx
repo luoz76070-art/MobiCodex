@@ -43,6 +43,17 @@ import { useBackLayer } from "../../shared/BackLayers";
 import { SessionRangeControl } from "../threads/SessionRangeControl";
 import { agentAttentionKey, attentionAfterSend, setAttentionViewing } from "../notify/attention";
 
+const agentLimits: Record<string, string> = {
+  "claude-cli": "按本地消息链顺序显示正文和简短工具摘要；审批和提问可在手机处理，超过 30 分钟未回答将拒绝并中断本轮。会话进程运行时可切换权限模式和模型。",
+  "claude": "消息在当前任务结束后处理；提问和单次审批可在手机处理。",
+  "ccdesk": "只能操作这台电脑上的会话，其他电脑上的会话只能查看。发消息、审批和中断需要电脑上开着“CC Desk Tunnel（手机控制）”；权限请求可允许一次或拒绝。",
+  "deepseek": "查看历史不会启动任务；发送后继续原会话，运行中可引导或排队。权限请求须核对完整参数后允许一次或拒绝。",
+};
+/** What a session of this Agent can do from the phone, shown inside 更多. */
+function agentAbout(agentId: string) {
+  return agentLimits[agentId] ? <><p>{agentLimits[agentId]}</p><p>当前显示已同步的消息与工具记录，长内容可能截断；更早历史以本通道提供的加载入口为准。</p></> : undefined;
+}
+
 const agentErrors: Record<string, string> = {
   CLAUDE_CLI_DISABLED: "Claude CLI 未启用，请在电脑网关配置允许读取的目录。",
   CLAUDE_CLI_DIRECTORY_UNAVAILABLE: "允许读取的目录不可用，请在电脑检查网关配置。",
@@ -188,11 +199,11 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
       : loading && <p className="inline-loading" role="status"><Loader2 className="spin" size={18} />正在刷新…</p>}
   </>;
   const title = selected?.title || agent?.label || "选择 Agent";
-  const subtitle = selected ? `${agent?.label} · 原服务会话` : "同一连接，分别管理会话";
+  const subtitle = selected ? agent?.label ?? "" : sessions.length ? `${sessions.length}${cursor ? "+" : ""} 个会话` : "会话列表";
   return <main className="agent-workspace">
     <WorkspaceHeader agentId={agent?.id ?? ""} title={title} subtitle={subtitle} project={selected?.directory ? projectGroupLabel(selected.directory) : undefined}
       leading={selected ? "menu" : "back"} leadingLabel={selected ? "打开会话列表" : "返回 Agent 列表"}
-      onLeading={selected ? openDrawer : onBack} onSwitchAgent={switchAgent} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />
+      onLeading={selected ? openDrawer : onBack} onSwitchAgent={switchAgent} onOpenItems={onCapture} onOpenSettings={onOpenSettings} about={agent && agentAbout(agent.id)} />
     {agent?.errorMessage && <SystemNotice error>{agent.errorMessage}</SystemNotice>}
     {agent?.notice && !agent.errorMessage && <SystemNotice>{agent.notice}</SystemNotice>}
     {(deviceRevoked || error) && <SystemNotice error>{deviceRevoked ? deviceRevokedMessage : error}</SystemNotice>}
@@ -444,31 +455,26 @@ function AgentChat({ endpoint, token, agent, session, draft, onDraft, scopeKey, 
   }
   const sessionStatus = agentSessionStatus(snapshot, online);
   return <section className="agent-chat">
-    <SystemNotice className="agent-connection" error={stream === "unauthorized"}>{online ? `${agent.label} 已连接` : stream === "unauthorized" ? deviceRevokedMessage : "正在恢复连接…"}</SystemNotice>
+    {!online && <SystemNotice className="agent-connection" error={stream === "unauthorized"}>{stream === "unauthorized" ? deviceRevokedMessage : "正在恢复连接…"}</SystemNotice>}
     {snapshot?.readOnly && <SystemNotice error>{snapshot.readOnly}</SystemNotice>}
     {agent.id === "claude-cli" && (snapshot?.session.desktopOpen ?? session.desktopOpen) && <SystemNotice>这个会话正在电脑上使用，请先在电脑上退出 claude 再从手机继续</SystemNotice>}
     <div className="messages-viewport" ref={viewport} onScroll={() => { const element = viewport.current; if (element) { nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; reading.current[draftSession] = element.scrollTop; } }}>
-      {(snapshot?.partialText || agent.id === "claude" || agent.id === "deepseek" || agent.id === "ccdesk") && <details className="agent-capabilities"><summary>会话能力与同步范围</summary>
-        {snapshot?.partialText && <p>当前显示已同步的消息与工具记录，长内容可能截断；更早历史以本通道提供的加载入口为准。</p>}
-        {agent.id === "claude-cli" && <p>按本地消息链顺序显示正文和简短工具摘要；审批和提问可在手机处理，超过 30 分钟未回答将拒绝并中断本轮。会话进程运行时可切换权限模式和模型。</p>}
-        {agent.id === "claude" && <p>消息在当前任务结束后处理；提问和单次审批可在手机处理。</p>}
-        {agent.id === "ccdesk" && <p>只能操作这台电脑上的会话，其他电脑上的会话只能查看。发消息、审批和中断需要电脑上开着“CC Desk Tunnel（手机控制）”；权限请求可允许一次或拒绝。</p>}
-        {agent.id === "deepseek" && <p>查看历史不会启动任务；发送后继续原会话，运行中可引导或排队。权限请求须核对完整参数后允许一次或拒绝。</p>}
-      </details>}
       {snapshot?.operationError && <SystemNotice error>{snapshot.operationError.code === "rejected" ? "电脑会话拒绝了本次操作，输入内容已保留。" : "操作尚未送达电脑便已过期，输入内容已保留。"}</SystemNotice>}
       {historyCursor && (pagedHistory || history.length < 190) && <button className="history-button" disabled={historyBusy} onClick={() => void older()}>{historyBusy ? "读取历史中…" : "加载更早的消息"}</button>}
       {pagedHistory && history.length > 0 && <button className="history-button" disabled={historyBusy} onClick={() => { setHistory([]); setHistoryCursor(snapshot?.historyCursor ?? null); nearBottom.current = true; requestAnimationFrame(() => viewport.current?.scrollTo({ top: viewport.current.scrollHeight })); }}>正在浏览历史 · 返回最新</button>}
       {!pagedHistory && history.length >= 190 && <p className="setting-description">已达到手机历史显示上限，更早记录可在电脑查看。</p>}
       <MessageMediaProvider key={draftSession} endpoint={endpoint} token={token} agentId={agent.id} sessionId={session.id}>
-        <MessageTimeline messages={messages} running={snapshot?.status === "running"} renderMessage={(message, expandToolDetails, assistantContinuation) => <MessageBubble message={message} assistantContinuation={assistantContinuation} expandToolDetails={expandToolDetails} assistantLabel={agent.label} smooth={false} smoothPending={false} onSmoothDone={() => {}} onCopy={() => writeClipboard(message.text)} />} />
+        <MessageTimeline messages={messages} running={snapshot?.status === "running"} renderMessage={(message, expandToolDetails, assistantContinuation) => <MessageBubble message={message} assistantContinuation={assistantContinuation} expandToolDetails={expandToolDetails} assistantLabel={agent.label} assistantId={agent.id} smooth={false} smoothPending={false} onSmoothDone={() => {}} onCopy={() => writeClipboard(message.text)} />} />
       </MessageMediaProvider>
       {/* Below the messages: a stuck turn is noticed where the reader already is, at the bottom. */}
       {snapshot?.status === "running" && snapshot.notice && <SystemNotice>{snapshot.notice}</SystemNotice>}
       {snapshot?.questions.map(question => <AgentQuestions key={question.id} request={question} agentLabel={agent.label} disabled={readOnly || !online || busy} onRespond={answers => operate("question", `/questions/${question.id}/respond`, { answers }, question.id)} />)}
-      {snapshot?.permissions.map(permission => <PermissionCard key={permission.id} permission={permission} agentLabel={agent.label} disabled={readOnly || !online || busy} onRespond={(decision, reason) => operate("permission", `/permissions/${permission.id}/respond`, { decision, ...(reason ? { reason } : {}) }, permission.id)} />)}
       {!snapshot && stream !== "unauthorized" && <MessageSkeleton label="正在读取原会话" />}
     </div>
     <footer className="composer-panel agent-composer">
+      {Boolean(snapshot?.permissions.length) && <div className="approval-stack">
+        {snapshot?.permissions.map(permission => <PermissionCard key={permission.id} permission={permission} agentLabel={agent.label} disabled={readOnly || !online || busy} onRespond={(decision, reason) => operate("permission", `/permissions/${permission.id}/respond`, { decision, ...(reason ? { reason } : {}) }, permission.id)} />)}
+      </div>}
       {error && <SystemNotice error>{error}</SystemNotice>}
       {unresolved && !queuedSubmission && <SystemNotice>{snapshot?.submission?.delivery === "uncertain" ? "提交结果未知，正在核对；请勿重复发送。" : "已提交，等待服务确认。"}</SystemNotice>}
       {agent.id === "claude-cli" && snapshot?.runtimeSettings && <AgentSessionControls key={draftSession} settings={snapshot.runtimeSettings} disabled={readOnly || !online || busy}
@@ -477,7 +483,7 @@ function AgentChat({ endpoint, token, agent, session, draft, onDraft, scopeKey, 
       {snapshot?.queue && <AgentQueue queue={snapshot.queue} disabled={readOnly || !online || busy} onCancel={id => operate("queue-cancel", `/queue/${encodeURIComponent(id)}/cancel`, {}, id)} />}
       {attachments.length > 0 && <AttachmentTray attachments={attachments} onRemove={id => onDraft(composeAgentDraft(input.text, attachments.filter(item => item.id !== id)))} />}
       <input ref={uploadInput} type="file" multiple className="hidden-file-input" onChange={event => void uploadFiles(event.target.files)} />
-      <ComputerComposer draft={input.text} onDraft={editText} onSend={send} onStop={() => void operate("interrupt", "/interrupt", {})} onUpload={() => uploadInput.current?.click()}
+      <ComputerComposer draft={input.text} onDraft={editText} shortcuts={!snapshot?.permissions.length} onSend={send} onStop={() => void operate("interrupt", "/interrupt", {})} onUpload={() => uploadInput.current?.click()}
         voice={readOnly ? null : <VoiceInput context={{ cwd: session.directory, title: session.title, messages }} scope={scopeKey} thread={draftSession} recovery={voiceRecovery} endpoint={endpoint} token={token} draft={input.text} onDraft={editText} />} label="发送给当前 Agent 会话"
         placeholder={readOnly ? snapshot?.readOnly ?? "暂时不能发送" : online ? `向 ${agent.label} 发送消息` : "草稿已保留，等待恢复连接…"} status={<ComposerSessionStatus status={sessionStatus} lastTurn={snapshot?.lastTurn} running={snapshot?.status === "running"} fallback={`${agent.label} · 当前会话`} />}
         disabled={readOnly || !online} uploading={uploading} uploadDisabled={readOnly || !online || !token} busy={busy} running={snapshot?.status === "running"} hasContent={Boolean(input.text.trim() || attachments.length)}
@@ -491,21 +497,24 @@ function PermissionCard({ permission, disabled, onRespond, agentLabel }: { permi
   const [sent, setSent] = useState(false), submitted = useRef(false);
   const [reason, setReason] = useState("");
   const locked = disabled || sent || permission.status !== "pending";
-  return <section className="user-input-card agent-permission" aria-label={`${agentLabel} 权限请求`}>
-    <header>需要处理权限请求：{permission.action}</header>
-    {permission.workingDirectory && <><p>工作目录</p><pre>{permission.workingDirectory}</pre></>}
-    {(!permission.workingDirectory || permission.resources.length > 0) && <><p>本次请求的操作范围</p><pre>{permission.resources.join("\n") || "未提供操作范围"}</pre></>}
-    {permission.workingDirectory && <p>完整输入（命令、文件及改动）</p>}
-    {permission.detail !== "{}" && <pre>{permission.detail}</pre>}
-    {permission.inputTruncated && <p role="status">输入已截断，请核对可见内容后决定。</p>}
-    {permission.localSettings && <p>“总是允许”会将以下规则写进这个项目的本地设置。</p>}
-    {permission.save.length > 0 && <><p>选择保存规则后，将匹配以下范围</p><pre>{permission.save.join("\n")}</pre></>}
-    {permission.unavailableReason && <p role="status">{permission.unavailableReason}</p>}
-    {permission.allowReason && <label>拒绝理由（可选）<textarea className="question-freeform" aria-label="拒绝理由（可选）" maxLength={2000} rows={2} value={reason} disabled={locked} onChange={event => setReason(event.target.value)} /></label>}
-    <div className="agent-permission-actions">{permission.decisions.map(decision => <button key={decision} className="action-button" disabled={locked} onClick={() => {
+  const order = ["reject", "once", "always"], decisions = [...permission.decisions].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return <section className="agent-permission decision-card" aria-label={`${agentLabel} 权限请求`}>
+    <header><strong>等你审批：{permission.action}</strong></header>
+    <div className="decision-body">
+      {(!permission.workingDirectory || permission.resources.length > 0) && <><p>本次请求的操作范围</p><pre>{permission.resources.join("\n") || "未提供操作范围"}</pre></>}
+      {permission.workingDirectory && <p>完整输入（命令、文件及改动）</p>}
+      {permission.detail !== "{}" && <pre>{permission.detail}</pre>}
+      {permission.inputTruncated && <p role="status">输入已截断，请核对可见内容后决定。</p>}
+      {permission.workingDirectory && <p>目录：{permission.workingDirectory}</p>}
+      {permission.localSettings && <p>“总是允许”会将以下规则写进这个项目的本地设置。</p>}
+      {permission.save.length > 0 && <><p>选择保存规则后，将匹配以下范围</p><pre>{permission.save.join("\n")}</pre></>}
+      {permission.unavailableReason && <p role="status">{permission.unavailableReason}</p>}
+      {permission.allowReason && <label>拒绝理由（可选）<textarea className="question-freeform" aria-label="拒绝理由（可选）" maxLength={2000} rows={2} value={reason} disabled={locked} onChange={event => setReason(event.target.value)} /></label>}
+    </div>
+    <div className="agent-permission-actions decision-row">{decisions.map(decision => <button type="button" key={decision} className={`decision-button ${decision === "once" ? "allow" : decision === "always" ? "wide" : ""}`} disabled={locked} onClick={() => {
       if (locked || submitted.current) return; submitted.current = true; setSent(true); haptic(decision === "reject" ? "warn" : "confirm");
       void onRespond(decision, decision === "reject" && permission.allowReason ? reason.trim() : undefined).then(accepted => { if (!accepted) { submitted.current = false; setSent(false); } });
     }}>{decision === "once" ? "允许一次" : decision === "always" ? permission.localSettings ? "总是允许" : "允许并保存规则" : "拒绝"}</button>)}</div>
-    {locked && <p role="status">{permission.status === "uncertain" ? "结果待确认，请勿重复操作" : sent || permission.status !== "pending" ? "已提交，等待会话确认" : "连接恢复后重新核验请求"}</p>}
+    {locked && <p className="decision-status" role="status">{permission.status === "uncertain" ? "结果待确认，请勿重复操作" : sent || permission.status !== "pending" ? "已提交，等待会话确认" : "连接恢复后重新核验请求"}</p>}
   </section>;
 }

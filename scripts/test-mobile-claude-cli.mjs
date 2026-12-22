@@ -39,7 +39,7 @@ const snapshot = { agentId: agent.id, session, connected: true, updatedAt: sessi
 
 function driver(name, props, overrides = {}, code = workspaceSource) {
   const slots = [], effects = [], windowPort = new EventTarget(); let cursor = 0, dirty = true, tree, subscription;
-  const components = ['SidebarScrim', 'PanelLeft', 'RefreshCcw', 'X', 'WorkspaceHeader', 'SystemNotice', 'PullToRefresh', 'ProjectGroups', 'EmptyState', 'AgentPickRow', 'ListSkeleton', 'MessageSkeleton', 'Loader2', 'SessionRangeControl', 'MessageMediaProvider', 'MessageTimeline', 'ComputerComposer', 'ComposerSessionStatus', 'AttachmentTray', 'VoiceInput', 'AgentQueue', 'ClaudeCliCreate', 'AgentQuestions', 'AgentSessionControls', 'AgentSessionRow', 'ArrowUp', 'MessageSquare'];
+  const components = ['HomeAttention', 'BrandMark', 'Settings', 'ListTodo', 'Inbox', 'BookOpen', 'SidebarScrim', 'PanelLeft', 'RefreshCcw', 'X', 'WorkspaceHeader', 'SystemNotice', 'PullToRefresh', 'ProjectGroups', 'EmptyState', 'AgentPickRow', 'ListSkeleton', 'MessageSkeleton', 'Loader2', 'SessionRangeControl', 'MessageMediaProvider', 'MessageTimeline', 'ComputerComposer', 'ComposerSessionStatus', 'AttachmentTray', 'VoiceInput', 'AgentQueue', 'ClaudeCliCreate', 'AgentQuestions', 'AgentSessionControls', 'AgentSessionRow', 'ArrowUp', 'MessageSquare'];
   const deps = { ...model, Fragment: "Fragment", revokeAttachmentPreviews() {}, ...Object.fromEntries(components.map(name => [name, name])),
     h: (type, props, ...children) => ({ type, props: { ...props, children } }),
     useState(value) { const i = cursor++; slots[i] ??= { value: typeof value === 'function' ? value() : value }; return [slots[i].value, next => { const value = typeof next === 'function' ? next(slots[i].value) : next; dirty ||= value !== slots[i].value; slots[i].value = value; }]; },
@@ -77,7 +77,7 @@ test('Claude CLI is a peer Agent; disabled entry has its own status and does not
   assert.match(model.summaryLine(rows[1].props.summary), /配置允许读取的目录/);
   rows[1].props.onOpen(); assert.deepEqual(selected, ['claude-cli']);
   assert.ok(!reads.some(route => route.includes('/claude-cli/sessions')));
-  assert.equal(f.find('WorkspaceHeader').props.title, '选择 Agent');
+  assert.equal(f.find('HomeAttention').props.agents.length, 2);
 });
 
 test('Claude CLI list uses the shared header, project groups and navigation, and marks desktop registration', async t => {
@@ -208,7 +208,7 @@ test('shared approval card shows input, working directory, truncation and local 
   const replies = [];
   const f = driver('PermissionCard', { permission, agentLabel: 'Claude CLI', disabled: false, onRespond: async (...args) => { replies.push(args); return true; } }); t.after(() => f.stop());
   assert.match(f.text(), /Bash/); assert.match(f.text(), /synthetic-project/); assert.match(f.text(), /synthetic-command/); assert.match(f.text(), /已截断/); assert.match(f.text(), /写进这个项目的本地设置/);
-  assert.deepEqual(nodes(f.render()).filter(node => node.type === 'button').map(text), ['允许一次', '总是允许', '拒绝']);
+  assert.deepEqual(nodes(f.render()).filter(node => node.type === 'button').map(text), ['拒绝', '允许一次', '总是允许']);
   f.find('textarea').props.onChange({ target: { value: 'Please stop here' } });
   const reject = button(f, '拒绝'); reject.props.onClick(); reject.props.onClick(); await f.settle();
   assert.deepEqual(replies, [['reject', 'Please stop here']]); assert.ok(button(f, '允许一次').props.disabled);

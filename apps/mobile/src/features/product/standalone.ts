@@ -72,16 +72,19 @@ export function standalonePalette(dark: boolean, system?: readonly string[] | nu
 export type ProductDisplay = { chatFontScale: number; showToolCards: boolean; showToolResultSummary: boolean; dynamicColor: boolean };
 export const chatFontScales = [{ value: 0.9, label: "小" }, { value: 1, label: "标准" }, { value: 1.15, label: "大" }, { value: 1.3, label: "特大" }] as const;
 export const standaloneAppearanceChanged = "standalone-appearance-changed";
+const displayVersion = 2;
 const displayKey = "mobicodexDisplayV1", themeKey = "themeMode", paletteKey = "mobicodexSystemPaletteV1";
 
 export function loadProductDisplay(): ProductDisplay {
-  let value: Partial<ProductDisplay> = {};
+  let value: Partial<ProductDisplay> & { version?: number } = {};
   try { value = JSON.parse(localStorage.getItem(displayKey) ?? "{}") ?? {}; } catch { /* Defaults below. */ }
   const scale = typeof value.chatFontScale === "number" && Number.isFinite(value.chatFontScale) ? Math.max(0.7, Math.min(2, value.chatFontScale)) : 1;
-  return { chatFontScale: scale, showToolCards: value.showToolCards !== false, showToolResultSummary: value.showToolResultSummary === true, dynamicColor: value.dynamicColor !== false };
+  return { chatFontScale: scale, showToolCards: value.showToolCards !== false, showToolResultSummary: value.showToolResultSummary === true, 
+    // Off unless chosen since #84: older versions stored `true` along with any other setting, so that value says nothing.
+    dynamicColor: value.version === displayVersion && value.dynamicColor === true };
 }
 export function saveProductDisplay(display: ProductDisplay) {
-  try { localStorage.setItem(displayKey, JSON.stringify(display)); } catch { /* Applied for this session only. */ }
+  try { localStorage.setItem(displayKey, JSON.stringify({ ...display, version: displayVersion })); } catch { /* Applied for this session only. */ }
   window.dispatchEvent(new CustomEvent(standaloneAppearanceChanged, { detail: display }));
 }
 export function loadThemeMode(): ThemeMode {

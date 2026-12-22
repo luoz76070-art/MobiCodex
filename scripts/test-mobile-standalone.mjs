@@ -148,9 +148,12 @@ test('with system dynamic colour the palette is what Kelivo derived, harmonized 
 
 test('display preferences keep Kelivo defaults and clamp stored values', t => {
   page(t);
-  assert.deepEqual(m.loadProductDisplay(), { chatFontScale: 1, showToolCards: true, showToolResultSummary: false, dynamicColor: true });
-  storage.set('mobicodexDisplayV1', '{"chatFontScale":9,"showToolCards":false,"showToolResultSummary":true,"dynamicColor":false}');
+  assert.deepEqual(m.loadProductDisplay(), { chatFontScale: 1, showToolCards: true, showToolResultSummary: false, dynamicColor: false });
+  // Versions before #84 stored `true` with any other setting, so an unversioned value does not count as a choice.
+  storage.set('mobicodexDisplayV1', '{"chatFontScale":9,"showToolCards":false,"showToolResultSummary":true,"dynamicColor":true}');
   assert.deepEqual(m.loadProductDisplay(), { chatFontScale: 2, showToolCards: false, showToolResultSummary: true, dynamicColor: false });
+  m.saveProductDisplay({ ...m.loadProductDisplay(), dynamicColor: true });
+  assert.equal(m.loadProductDisplay().dynamicColor, true, 'a choice made now is kept');
   storage.set('mobicodexDisplayV1', 'not json');
   assert.equal(m.loadProductDisplay().chatFontScale, 1);
   storage.set('themeMode', 'sepia');
@@ -184,6 +187,7 @@ test('system colours follow the Activity, persist for the next launch and can be
   globalThis.__native = true;
   let state = { dark: false, palette: emulatorSystemPalette }, listener;
   globalThis.__plugins.ProductWindow = { getState: async () => state, apply: async () => {}, addListener: async (_, callback) => { listener = callback; return { remove: async () => {} }; } };
+  m.saveProductDisplay({ ...m.loadProductDisplay(), dynamicColor: true });
   const stop = m.startStandaloneAppearance();
   assert.equal(properties.get('--bg-0'), kelivoPalettes.light.background, 'ink until the system answers');
   await new Promise(resolve => setTimeout(resolve, 0));

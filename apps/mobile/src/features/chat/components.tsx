@@ -5,7 +5,7 @@ import { takeSmoothChunk, roleClass, isToolMessage, roleLabel, summarizeToolMess
 import { smoothTextFrameMs } from "../../app/config";
 import { type PendingAttachment, type CodexMessage, type LiveApproval, type LiveApprovalDecision } from "../../app/types";
 import { formatFileSize, isImageAttachment, parseMessageAttachments } from "./attachments";
-import { X, ImageIcon, Paperclip, Copy, AlertCircle, Terminal, CheckCircle2, CircleStop, ChevronRight, UserRound, Bot, Info, Loader2 } from "lucide-react";
+import { X, ImageIcon, Paperclip, Copy, AlertCircle, Terminal, CheckCircle2, CircleStop, ChevronRight, UserRound, Info, Loader2 } from "lucide-react";
 import { haptic } from "../../shared/haptics";
 import { useMessageInteraction } from "./useMessageInteraction";
 import { MessageActionsMenu } from "./MessageActionsMenu";
@@ -13,6 +13,7 @@ import { openFeedback } from "../feedback/model";
 import { redactFeedbackError } from "../feedback/lastError";
 import { commandRisks, diffLines, fileKindLabels } from "./approvalModel";
 import { MessageContent } from "./MessageContent";
+import { AgentIcon } from "../agents/AgentIcon";
 import { formatMessageTime, formatTime } from "../../shared/format";
 
 export function SmoothText({ text, active, pending, onDone }: { text: string; active: boolean; pending: boolean; onDone?: () => void }) {
@@ -84,7 +85,7 @@ export function MessageBubble({
   smoothPending,
   onSmoothDone,
   onCopy,
-  assistantLabel = "Codex",
+  assistantLabel = "Codex", assistantId = "",
   expandToolDetails = false,
   assistantContinuation = false,
 }: {
@@ -95,6 +96,7 @@ export function MessageBubble({
   onCopy: () => void | boolean | Promise<void | boolean>;
   assistantContinuation?: boolean;
   assistantLabel?: string;
+  assistantId?: string;
   expandToolDetails?: boolean;
 }) {
   const interaction = useMessageInteraction(message.id, onCopy);
@@ -109,7 +111,7 @@ export function MessageBubble({
     <article className={`message-bubble ${roleClass(message.role)}${assistantContinuation ? " assistant-continuation" : ""}`} data-message-id={message.id} data-message-role={message.role}
       tabIndex={0} aria-haspopup="menu" aria-expanded={interaction.menuOpen} aria-label={`${message.role === "assistant" ? assistantLabel : roleLabel(message.role)}消息，按回车打开消息操作`} {...interaction.handlers}>
       {!assistantContinuation && <header className="message-identity">
-        <span className="message-avatar" aria-hidden="true">{message.role === "user" ? <UserRound size={16} /> : message.role === "assistant" ? <Bot size={16} /> : <Info size={16} />}</span>
+        <span className="message-avatar" data-agent={message.role === "assistant" ? assistantId : undefined} aria-hidden="true">{message.role === "user" ? <UserRound size={16} /> : message.role === "assistant" ? <AgentIcon id={assistantId} size={14} /> : <Info size={16} />}</span>
         <span className="message-author"><strong>{message.role === "assistant" ? assistantLabel : roleLabel(message.role)}</strong></span>
       </header>}
       {parsed.text && (message.role === "assistant"
@@ -233,7 +235,7 @@ export function ApprovalCard({ approval, onRespond }: { approval: LiveApproval; 
   const risks = commandRisks(approval.command);
   const files = approval.kind === "fileChange" ? approval.files ?? [] : [];
   return (
-    <article className={`approval-card ${approval.kind}${risks.length ? " risky" : ""}`}>
+    <article className={`approval-card decision-card ${approval.kind}${risks.length ? " risky" : ""}`}>
       <header>
         <span>
           <AlertCircle size={15} />
@@ -241,9 +243,10 @@ export function ApprovalCard({ approval, onRespond }: { approval: LiveApproval; 
         </span>
         <em>{formatTime(approval.createdAt)}</em>
       </header>
+      <div className="decision-body">
+      {approval.command && <pre className="approval-command">{approval.command}</pre>}
       <p>{approval.detail}</p>
       {approval.reason && <p>原因：{approval.reason}</p>}
-      {approval.command && <pre className="approval-command">{approval.command}</pre>}
       {risks.length > 0 && <p className="approval-risk" role="note"><AlertCircle size={14} aria-hidden="true" /><span>高风险：{risks.join("、")}。请确认后再允许。</span></p>}
       {approval.cwd && <small>目录：{approval.cwd}</small>}
       {files.length > 0 ? <ul className="approval-files" aria-label="要修改的文件">
@@ -259,29 +262,26 @@ export function ApprovalCard({ approval, onRespond }: { approval: LiveApproval; 
         })}
       </ul> : approval.preview && <details className="approval-preview" open><summary>操作与权限详情</summary><pre>{approval.preview}</pre></details>}
       {approval.unavailableReason && <p>{approval.unavailableReason}</p>}
-      {statusText && <p role="status" aria-live="polite">{statusText}</p>}
-      <div className="approval-actions">
+      </div>
+      {statusText && <p className="decision-status" role="status" aria-live="polite">{statusText}</p>}
+      <div className="approval-actions decision-row">
+        {approval.availableDecisions.includes("decline") && (
+          <button disabled={locked} className="decision-button" onClick={() => respond("decline")}>
+            <span>拒绝</span>
+          </button>
+        )}
         {approval.availableDecisions.includes("accept") && (
-          <button disabled={locked} className="accept primary" onClick={() => respond("accept")}>
-            <CheckCircle2 size={14} />
+          <button disabled={locked} className="decision-button allow" onClick={() => respond("accept")}>
             <span>允许一次</span>
           </button>
         )}
         {allowSession && (
-          <button disabled={locked} className="accept" onClick={() => respond("acceptForSession")}>
-            <CheckCircle2 size={14} />
+          <button disabled={locked} className="decision-button wide" onClick={() => respond("acceptForSession")}>
             <span>本会话允许</span>
           </button>
         )}
-        {approval.availableDecisions.includes("decline") && (
-          <button disabled={locked} className="decline" onClick={() => respond("decline")}>
-            <X size={14} />
-            <span>拒绝</span>
-          </button>
-        )}
         {approval.availableDecisions.includes("cancel") && (
-          <button disabled={locked} className="quiet" onClick={() => respond("cancel")}>
-            <CircleStop size={14} />
+          <button disabled={locked} className="decision-button wide quiet" onClick={() => respond("cancel")}>
             <span>取消</span>
           </button>
         )}

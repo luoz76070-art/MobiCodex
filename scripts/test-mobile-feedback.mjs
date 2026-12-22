@@ -278,7 +278,7 @@ test('the shared message component redacts before the 200-character prefill, and
     const bubble = uiDriver('MessageBubble', { message: { id: 'synthetic-message', text: sensitive, role }, onCopy() {} }, {
       useMessageInteraction: () => interaction.render(), MessageActionsMenu: 'MessageActionsMenu', openFeedback: value => { options = value; },
       isToolMessage: message => message.role === 'tool', parseMessageAttachments: message => ({ text: message.text, attachments: [] }),
-      roleClass: () => '', roleLabel: () => '', Bot: 'Bot', UserRound: 'UserRound', Info: 'Info', Copy: 'Copy', formatMessageTime: () => '',
+      roleClass: () => '', roleLabel: () => '', AgentIcon: 'AgentIcon', UserRound: 'UserRound', Info: 'Info', Copy: 'Copy', formatMessageTime: () => '',
     }, source);
     t.after(() => { bubble.stop(); interaction.unmount(); });
     bubble.find(node => node.type === 'MessageActionsMenu').props.onFeedback();

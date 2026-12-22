@@ -76,15 +76,9 @@ test('InboxSheet names the computer, keeps save disabled until there is text and
   assert.match(filled, /https:\/\/example.test\//);
 });
 
-test('only a header given onOpenInbox shows the inbox button and widens its grid', async () => {
-  const header = props => m.renderToStaticMarkup(m.createElement(m.WorkspaceHeader, { agentId: '', title: '选择 Agent', subtitle: '', leading: 'none', leadingLabel: '', onLeading() {}, onOpenItems() {}, onOpenSettings() {}, ...props }));
-  assert.doesNotMatch(header(), /存收件箱|with-inbox/);
-  const withInbox = header({ onOpenInbox() {} });
-  assert.match(withInbox, /aria-label="存收件箱"/);
-  assert.match(withInbox, /with-inbox/);
-  assert.ok(withInbox.indexOf('存收件箱') < withInbox.indexOf('aria-label="事项"'), 'inbox sits before 事项');
-  const css = await read('apps/mobile/src/styles.css');
-  assert.match(css, /\.workspace-header\.with-inbox \{ grid-template-columns: 44px minmax\(0, 1fr\) 44px 44px 44px; \}/);
+test('#84 the home page keeps 收件箱 in its bottom row, only when the App can save', async () => {
+  const picker = await read('apps/mobile/src/features/agents/AgentPicker.tsx');
+  assert.match(picker, /<nav className="home-dock"[^]*?onClick=\{onOpenItems\}[^]*?\{onOpenInbox && <button type="button" onClick=\{onOpenInbox\}>[^]*?收件箱/);
 });
 
 test('App wiring: picker button, clipboard offer, shortcut and portal all save to the current computer', async () => {

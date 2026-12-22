@@ -320,12 +320,12 @@ export function App() {
     <BackLayer open={itemsOpen} close={() => setItemsOpen(false)} priority={205}><WorkItemsPage open={itemsOpen} onClose={() => setItemsOpen(false)} onNew={() => { setOpenItemUid(null); setCaptureOpen(true); }} onOpenItem={uid => { setOpenItemUid(uid); setCaptureOpen(true); }} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} /></BackLayer>
     <BackLayer open={captureOpen} close={() => { setCaptureOpen(false); setInitialDraft(undefined); }} priority={210}><CapturePanel initialDraft={initialDraft} itemUid={openItemUid} onOpenTarget={openHandoffTarget} open={captureOpen} onClose={() => { setCaptureOpen(false); setInitialDraft(undefined); }} key={`capture:${scope}:${connection.token}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></BackLayer>
     {navigation.level === "picker"
-      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} onOpenInbox={() => setInboxSheet({ text: "" })} onOpenKnowledge={() => setKnowledgeOpen(true)}
+      ? <AgentPicker key={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onSelect={id => navigate(agentList(id))} onOpenSession={(agentId, sessionId) => navigate(agentSession(agentId, sessionId))} onOpenItems={() => setItemsOpen(true)} onOpenSettings={openComputerSettings} onOpenInbox={() => setInboxSheet({ text: "" })} onOpenKnowledge={() => setKnowledgeOpen(true)}
           computerSwitcher={<ComputerSwitcher manager={manager} onSelect={switchComputer} onAdd={() => { setAddingComputer(true); setSettingsOpen(true); }} />} />
       : navigation.agentId !== "codex"
         ? <React.Suspense fallback={<main className="agent-workspace"><p className="inline-loading">正在打开 Agent…</p></main>}><AgentWorkspace navigation={navigation} onNavigate={navigate} onBack={requestNavigationBack} onOpenAgents={() => navigate(agentPicker())} onOpenSettings={openComputerSettings} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={`${scope}:${navigation.agentId}`} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} /></React.Suspense>
         : <Workspace navigation={navigation} onSelectSession={(id, internal) => navigate(id ? agentSession("codex", id) : agentList("codex"), internal)} settingsOpen={settingsOpen} preferences={preferences} onOpenSettings={openComputerSettings} onSettingsTools={setCodexSettings} intakeShare={intakeShare} onShareDone={finishIntakeShare} onInboxSaved={inboxSaved} onCaptureIntake={captureIntake} intakeShortcut={intakeShortcut} onShortcutOpened={shortcutOpened} handoffTarget={handoffTarget} onTargetOpened={targetOpened} onCapture={() => setItemsOpen(true)} voiceRecovery={recoveredVoice.recovery} key={scope} connection={connection} recordComputer={manager.recordComputer} scope={scope} onOpenAgents={() => navigate(agentPicker())} />}
-    <FeedbackHost key={`feedback:${scope}`} scope={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} navigation={navigation} page={settingsOpen ? "设置" : navigation.level === "picker" ? "选择 Agent" : navigation.level === "session" ? "会话" : "会话列表"} />
+    <FeedbackHost key={`feedback:${scope}`} scope={scope} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} navigation={navigation} page={settingsOpen ? "设置" : navigation.level === "picker" ? "首页" : navigation.level === "session" ? "会话" : "会话列表"} />
     <BackLayer open={settingsOpen} close={() => setSettingsOpen(false)} priority={50}><GlobalSettings key={`settings:${scope}`} manager={manager} addingComputer={addingComputer} settingsOpen={settingsOpen} onClose={() => setSettingsOpen(false)} preferences={preferences} codex={navigation.agentId === "codex" ? codexSettings : null} /></BackLayer>
     <BackLayer open={Boolean(recoveredVoice.notice)} close={recoveredVoice.dismiss} priority={100}>{recoveredVoice.notice && createPortal(<div className="voice-scrim"><section className="voice-sheet" role="dialog" aria-modal="true" aria-label="语音结果已取回">
         <header><strong>语音结果已取回</strong></header>
@@ -1793,7 +1793,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       {projectPicker !== null && createPortal(<NewThreadProjectPicker endpoint={endpoint} token={token} initialCwd={projectPicker} notice={isNewThread ? activeRuntime.lastTurnError : undefined}
         onChoose={cwd => chooseNewThreadProject(cwd)} onCancel={() => chooseNewThreadProject(null)} />, document.body)}
       {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onInbox={saveIntakeToInbox} onCancel={cancelIntakeShare} />, document.body)}
-      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={profileDisplayName(connection)} project={workspaceProject}
+      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle="Codex" project={workspaceProject}
         connection={{ label: workspaceConnectionLabel, state: connectionState }} leading="menu" leadingLabel="打开线程列表"
         onLeading={() => setSidebarOpen(true)} onSwitchAgent={onOpenAgents} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />
 
@@ -1901,6 +1901,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
             <MessageTimeline messages={visibleMessages} running={isLiveTurnActive} renderMessage={(message, expandToolDetails, assistantContinuation) => (
               <MessageBubble
                 message={message}
+                assistantId="codex"
                 assistantContinuation={assistantContinuation}
                 expandToolDetails={expandToolDetails}
                 smooth={smoothLatestAssistant && message.id === latestAssistantMessageId}
@@ -1967,7 +1968,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
             </details>}
             {isLiveTurnActive && nativeDesktop && !canQueue && <SystemNotice>排队需要更新网关；可使用引导发送。</SystemNotice>}
             <input ref={uploadInputRef} type="file" multiple className="hidden-file-input" onChange={event => void uploadFiles(event.target.files)} />
-            <ComputerComposer draft={draft} onDraft={editDraft}
+            <ComputerComposer draft={draft} onDraft={editDraft} shortcuts={pendingApprovals.length === 0}
               onSend={delivery => void sendMessage(delivery)} onStop={() => void interruptActiveTurn()} onUpload={() => void openUploadFiles()}
               disabled={!canControlSelected} uploadDisabled={!token.trim()} uploading={uploading} running={isLiveTurnActive} hasContent={hasMessageContent}
               busy={submittingMessage || (sending && !isLiveTurnActive)} canSend={canSend} canStop={canInterrupt}

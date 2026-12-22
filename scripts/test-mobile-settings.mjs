@@ -91,7 +91,7 @@ function renderAgentWorkspace(agent, session, onOpenSettings) {
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; },
     useRef: value => ({ current: value }), useEffect() {}, useMemo: action => action(),
     useDeviceRevoked: () => false, loadAgentView: () => ({}), loadAgentDrafts: () => ({}), loadWorkspaceCache: () => ({ threads: [] }),
-    groupByProject: () => [], checkingSummary: {}, offlineSummary: {}, projectGroupLabel: directory => directory.split('/').at(-1),
+    groupByProject: () => [], checkingSummary: {}, offlineSummary: {}, projectGroupLabel: directory => directory.split('/').at(-1), agentAbout: () => undefined,
     WorkspaceHeader: 'Header', AgentChat: 'Chat', PullToRefresh: 'List', AgentPickRow: 'AgentRow', EmptyState: 'Empty',
     ProjectGroups: 'Projects', SessionRangeControl: 'Range', ListSkeleton: 'Skeleton',
     useBackLayer() {}, SidebarScrim: 'Scrim', PanelLeft: 'PanelLeft', RefreshCcw: 'RefreshCcw', X: 'X',

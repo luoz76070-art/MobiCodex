@@ -20,13 +20,15 @@ function fitHeight(element: HTMLTextAreaElement | null) {
  */
 export function ComputerComposer({ draft, onDraft, onSend, onStop, onUpload, voice, status, statusTitle, placeholder,
   disabled = false, uploading = false, uploadDisabled = disabled, busy = false, running = false, hasContent, canSend, canStop = false,
-  deliveries, label = "消息", maxLength,
+  deliveries, label = "消息", maxLength, shortcuts = true,
 }: {
   draft: string; onDraft: (text: string) => void; onSend: (delivery?: "steer" | "queue") => void;
   onStop: () => void; onUpload: () => void; voice: ReactNode; status: ReactNode; statusTitle?: string; placeholder: string;
   disabled?: boolean; uploading?: boolean; uploadDisabled?: boolean; busy?: boolean; running?: boolean; hasContent: boolean;
   canSend: boolean; canStop?: boolean; deliveries?: { steer: boolean; queue: boolean };
   label?: string; maxLength?: number;
+  /** Off while an approval is waiting, so the decision is the only thing asking for a tap. */
+  shortcuts?: boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const focusDraft = useRef(false);
@@ -43,13 +45,13 @@ export function ComputerComposer({ draft, onDraft, onSend, onStop, onUpload, voi
       <div className="composer-status-copy" role="status" aria-live="polite" title={statusTitle ?? (typeof status === "string" ? status : undefined)}>{status}</div>
       {running && <button type="button" className="composer-stop" onClick={onStop} disabled={!canStop || busy} aria-label="停止生成"><CircleStop size={18} aria-hidden="true" /><span>停止</span></button>}
     </div>
-    <QuickCommands disabled={disabled} onChoose={text => {
+    {shortcuts && <QuickCommands disabled={disabled} onChoose={text => {
       if (disabled) return;
       const next = appendQuickCommand(draft, text, maxLength);
       focusDraft.current = next !== draft;
       onDraft(next);
       input.current?.focus(); input.current?.setSelectionRange(draft.length, draft.length);
-    }} />
+    }} />}
     <div className="composer" data-empty={!hasContent || undefined}>
       <button type="button" className="composer-tool-button" onClick={onUpload} disabled={uploading || uploadDisabled} aria-label="上传文件">
         {uploading ? <Loader2 size={18} className="spin" /> : <Plus size={21} />}

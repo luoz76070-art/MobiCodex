@@ -24,7 +24,7 @@ export function clip(text: string, max = 110) {
   return normalized.length > max ? `${normalized.slice(0, max - 1).trimEnd()}...` : normalized;
 }
 
-/** #39 list rows: 刚刚, HH:mm today, 昨天, MM-DD this year, YYYY-MM-DD before that. */
+/** #39 list rows: 刚刚, HH:mm today, 昨天, M月D日 this year, with the year before that. */
 export function formatListTime(value: string, now = Date.now()) {
   const date = new Date(value), time = date.getTime();
   if (!value || !Number.isFinite(time)) return "";
@@ -34,6 +34,6 @@ export function formatListTime(value: string, now = Date.now()) {
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1), yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (time >= midnight.getTime() && time < tomorrow.getTime()) return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   if (time >= yesterday.getTime() && time < midnight.getTime()) return "昨天";
-  const day = `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return date.getFullYear() === today.getFullYear() ? day : `${date.getFullYear()}-${day}`;
+  const day = `${date.getMonth() + 1}月${date.getDate()}日`;
+  return date.getFullYear() === today.getFullYear() ? day : `${date.getFullYear()}年${day}`;
 }

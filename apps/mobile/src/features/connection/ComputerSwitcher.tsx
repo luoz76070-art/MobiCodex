@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Monitor, Plus, X } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackLayer } from "../../shared/BackLayers";
@@ -10,20 +10,24 @@ type Props = { manager: ConnectionProfiles; onSelect: (id: string) => Promise<vo
 
 export function ComputerSwitcher({ manager, onSelect, onAdd }: Props) {
   const [open, setOpen] = useState(false);
+  const [checked, setChecked] = useState<{ id: string; online: boolean } | null>(null);
   const { active, recordComputer } = manager;
+  const state = !active.token ? "unpaired" : checked?.id !== active.id ? "checking" : checked.online ? "online" : "offline";
   useBackLayer(open, () => setOpen(false), 50);
   useEffect(() => {
     if (!active.token) return;
     const controller = new AbortController();
     void apiGet<ConnectionCheck>(buildUrl(active.endpoint, "/api/connection"), active.token, controller.signal)
-      .then(data => recordComputer(active, data)).catch(() => undefined);
+      .then(data => { recordComputer(active, data); if (!controller.signal.aborted) setChecked({ id: active.id, online: Boolean(data?.ok && data.authenticated) }); })
+      .catch(() => { if (!controller.signal.aborted) setChecked({ id: active.id, online: false }); });
     return () => controller.abort();
     // Updating the display name must not restart the check.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active.id, active.endpoint, active.token, recordComputer]);
   return <>
-    <button type="button" className="computer-switch" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <Monitor size={17} /><span>电脑：{profileDisplayName(active)}</span><ChevronDown size={16} />
+    <button type="button" className="computer-switch" aria-label={`电脑：${profileDisplayName(active)}，点按切换`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+      <span className="computer-switch-name"><strong>{profileDisplayName(active)}</strong><ChevronDown size={16} aria-hidden="true" /></span>
+      <small className={`computer-switch-state ${state}`}>{{ unpaired: "还没有配对", checking: "正在连接…", online: "已连接", offline: "连不上" }[state]}</small>
     </button>
     {open && createPortal(<ComputerSheet manager={manager} onSelect={onSelect} onAdd={onAdd} close={() => setOpen(false)} />, document.body)}
   </>;
