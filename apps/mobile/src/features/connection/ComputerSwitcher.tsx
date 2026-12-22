@@ -2,6 +2,7 @@ import { Check, ChevronDown, Monitor, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackLayer } from "../../shared/BackLayers";
+import { PageRow } from "../../shared/Page";
 import { apiGet, buildUrl, toFriendlyFetchError } from "./http";
 import { profileDisplayName } from "./profiles";
 import type { ConnectionCheck, ConnectionProfiles } from "./useConnectionProfiles";
@@ -65,11 +66,9 @@ function ComputerSheet({ manager, onSelect, onAdd, close }: Props & { close: () 
   return <div className="voice-scrim" onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <section className="voice-sheet" role="dialog" aria-modal="true" aria-label="选择电脑">
       <header><strong>选择电脑</strong><button className="icon-button" aria-label="关闭" onClick={close}><X size={18} /></button></header>
-      {manager.profiles.map(profile => <button type="button" key={profile.id} className="computer-option" disabled={busy}
-        aria-pressed={profile.id === manager.active.id} onClick={() => void select(profile.id)}>
-        <span>{profileDisplayName(profile)}</span><small>{status[profile.id] ?? "检测中"}</small>
-        {profile.id === manager.active.id && <Check size={18} />}
-      </button>)}
+      {manager.profiles.map(profile => <PageRow key={profile.id} className="computer-option" onClick={() => void select(profile.id)} trailing={<>{status[profile.id] ?? "检测中"}{profile.id === manager.active.id && <Check size={18} />}</>}>
+        <span>{profileDisplayName(profile)}</span>
+      </PageRow>)}
       {error && <p role="alert">{error}</p>}
       <button type="button" className="computer-option" disabled={busy} onClick={() => { close(); onAdd(); }}><Plus size={18} />添加电脑</button>
     </section>
