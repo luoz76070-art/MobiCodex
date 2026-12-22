@@ -1,0 +1,189 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MobiCodex 界面效果图</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#d9d7d2;font-family:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+.light{--bg0:#f6f4ef;--bg1:#fffffe;--bg2:#ebe9e4;--text:#16181d;--muted:#5e6066;--line:#dddbd7;--bubble:#e5e3df;--comp:#fffffe;--sig:#b45309;--sigbg:#fbeedd;--ok:#2e7d32;--bad:#b42318;--tile:#1f2228;
+ --codex:#0f766e;--claude:#a8502f;--deepseek:#2f5fb3;--ccdesk:#7a4b9a;--mix:11%;--k:#8a3ffc;--s:#2e7d32;--a:#a8502f;--n:#2f5fb3}
+.dark{--bg0:#111317;--bg1:#1d1f23;--bg2:#292b2e;--text:#f5f1ea;--muted:#b9b6ae;--line:#34373b;--bubble:#2f3135;--comp:#1d1f23;--sig:#f5a524;--sigbg:#33281a;--ok:#81c784;--bad:#f97066;--tile:#292b2e;
+ --codex:#5fc9bd;--claude:#e79a78;--deepseek:#8db4f5;--ccdesk:#c9a0e4;--mix:17%;--k:#c9a0e4;--s:#81c784;--a:#e79a78;--n:#8db4f5}
+.light.ca{--pri:#b45309;--on:#fff;--mic:#1f2228;--onmic:#f5f1ea}.dark.ca{--pri:#f5a524;--on:#16181d;--mic:#f5f1ea;--onmic:#16181d}
+.light.cb{--pri:#3a4fb8;--on:#fff}.dark.cb{--pri:#a3b0ff;--on:#12162b}
+.p{width:390px;height:844px;background:var(--bg0);color:var(--text);position:relative;overflow:hidden;display:flex;flex-direction:column;font-size:15px;line-height:1.5}
+svg{display:block;flex:none}
+.sb{height:40px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:4px 24px 0;font-size:13px;font-weight:600}
+.sb i{width:22px;height:11px;border:1.5px solid currentColor;border-radius:3px;position:relative}.sb i:after{content:"";position:absolute;inset:1.5px 6px 1.5px 1.5px;background:currentColor;border-radius:1px}
+.ib{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;flex:none}
+.ag{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;color:var(--c);background:color-mix(in srgb,var(--c) var(--mix),transparent)}
+.ag.sm{width:24px;height:24px;border-radius:7px}
+.codex{--c:var(--codex)}.claude{--c:var(--claude)}.deepseek{--c:var(--deepseek)}.ccdesk{--c:var(--ccdesk)}
+.m{color:var(--muted);font-size:13px}.x{font-size:12px;color:var(--muted)}
+.t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.g{flex:1;min-width:0}.r{display:flex;align-items:center;gap:12px}
+.card{background:var(--bg1);border-radius:16px;padding:12px}
+.light .card{box-shadow:0 0 0 1px #0000000a}.dark .card{box-shadow:0 0 0 1px #ffffff0d}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.b{height:44px;border-radius:12px;display:grid;place-items:center;font-weight:600;border:1px solid var(--line)}
+.b.pri{background:var(--pri);color:var(--on);border-color:transparent}
+.cmd{font:13px/1.5 ui-monospace,Menlo,"Noto Sans Mono CJK SC",monospace;background:var(--bg2);border-radius:10px;padding:8px 12px;margin-top:10px;display:flex;align-items:center;justify-content:space-between}
+.dark .cmd{background:#111317}
+.sec{font-size:13px;color:var(--muted);font-weight:500;padding:14px 4px 6px}
+.dot{width:7px;height:7px;border-radius:9px;background:var(--ok);display:inline-block;flex:none}
+.ring{width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in srgb,var(--ok) 28%,transparent);border-top-color:var(--ok);flex:none}
+.tag{font-size:12px;font-weight:600;color:var(--sig);background:var(--sigbg);border-radius:6px;padding:1px 7px;white-space:nowrap}
+.hd{display:flex;align-items:center;gap:8px;padding:4px 8px;flex:none;height:60px}
+.bub{background:var(--bubble);border-radius:18px 18px 6px 18px;padding:10px 16px;margin-left:52px}
+.au{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:20px 0 8px}
+.comp{margin:0 12px 16px;border:1px solid var(--line);background:var(--comp);border-radius:28px;height:54px;display:flex;align-items:center;padding:0 5px 0 4px;flex:none;color:var(--muted)}
+.comp .mic{width:44px;height:44px;border-radius:50%;background:var(--mic,var(--pri));color:var(--onmic,var(--on));display:grid;place-items:center}
+.chips{display:flex;gap:8px;padding:0 16px 10px;overflow:hidden;flex:none;-webkit-mask:linear-gradient(90deg,#000 86%,transparent)}
+.chip{border:1px solid var(--line);background:var(--bg1);border-radius:99px;padding:7px 14px;font-size:13px;white-space:nowrap}
+.code{border-radius:12px;background:var(--bg1);overflow:hidden;margin:12px 0;border:1px solid var(--line)}
+.code header{display:flex;justify-content:space-between;align-items:center;padding:0 4px 0 12px;height:38px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.code header span{display:flex;gap:5px;align-items:center;padding:0 8px}
+.code pre{font:13px/1.6 ui-monospace,Menlo,monospace;padding:12px}
+.k{color:var(--k)}.s{color:var(--s)}.a{color:var(--a)}.n{color:var(--n)}
+.row{padding:10px 4px 10px 0;border-bottom:1px solid var(--line);display:flex;gap:12px}
+.row:last-child{border:0}
+.st{width:18px;display:grid;place-items:center;height:22px;flex:none}
+.grp{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--muted);padding:16px 0 4px}
+#board{padding:36px;width:1716px}#board h1{font-size:30px;margin-bottom:4px;color:#16181d}#board>p{font-size:18px;color:#5e6066;margin-bottom:28px}
+.line{display:flex;gap:28px;margin-bottom:36px}.fr figcaption{font-size:17px;font-weight:600;color:#16181d;margin:0 0 10px 6px}
+.fr .p{border-radius:38px;box-shadow:0 10px 34px #0003}
+
+.li{display:flex;align-items:center;gap:12px;min-height:54px;padding:8px 14px;border-top:1px solid var(--line)}.li:first-child{border-top:0}
+.lc{background:var(--bg1);border-radius:16px;overflow:hidden;box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 5%,transparent)}
+.lc+.lc{margin-top:12px}.v{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.ink{background:var(--mic,#1f2228);color:var(--onmic,#f5f1ea);border-color:transparent}
+.big{height:48px;border-radius:12px;display:grid;place-items:center;font-weight:600}
+.sw{width:44px;height:26px;border-radius:99px;background:var(--line);position:relative;flex:none}.sw:after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;top:3px;left:3px;box-shadow:0 1px 3px #0004}
+.sw.on{background:var(--mic)}.sw.on:after{left:21px;background:var(--onmic)}.dark .sw:not(.on):after{background:#b9b6ae}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--bg2);border-radius:12px;padding:3px;font-size:13px}.seg span{height:36px;display:grid;place-items:center;border-radius:9px;color:var(--muted)}
+.seg .on{background:var(--bg1);color:var(--text);font-weight:600;box-shadow:0 1px 3px #0002}.dark .seg .on{background:#46494d}
+.tabs{display:flex;gap:6px;padding:4px 16px 10px;overflow:hidden;flex:none}.tab{font-size:13px;padding:7px 11px;border-radius:99px;white-space:nowrap;color:var(--muted)}.tab b{font-weight:600;margin-left:4px}
+.tab.on{background:var(--mic);color:var(--onmic);font-weight:600}
+.tab.on .cnt{color:#f5a524}.dark .tab.on .cnt{color:#b45309}.nb{white-space:nowrap}.cite{display:inline-grid;place-items:center;min-width:17px;height:17px;border-radius:5px;background:var(--bg2);font-size:11px;font-weight:600;margin:0 2px;vertical-align:2px;color:var(--muted)}
+.dim{position:absolute;inset:0;background:#0007}.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg0);border-radius:24px 24px 0 0;padding:8px 16px 28px}
+.sheet:before{content:"";display:block;width:36px;height:4px;border-radius:9px;background:var(--line);margin:0 auto 12px}
+.th{width:76px;height:76px;border-radius:12px;flex:none;display:grid;place-items:center;color:var(--muted)}
+</style><body><script>
+const I={monitor:'<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>',history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',up:'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',image:'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',bell:'<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',palette:'<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>',zap:'<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',sliders:'<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',msg:'<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>',download:'<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>',clock:'<path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',codex:'<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/>',
+claude:'<path d="M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1z"/><path d="M16 8 2 22"/><path d="M17.5 15H9"/>',
+deepseek:'<path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/>',
+ccdesk:'<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+menu:'<path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/>',more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',mic:'<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+set:'<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>',
+search:'<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>',down:'<path d="m6 9 6 6 6-6"/>',right:'<path d="m9 18 6-6-6-6"/>',left:'<path d="m15 18-6-6 6-6"/>',
+copy:'<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',check:'<path d="M20 6 9 17l-5-5"/>',
+inbox:'<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+todo:'<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><rect x="3" y="4" width="6" height="6" rx="1"/>',
+stop:'<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+bang:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>'};
+const ic=(n,s=20,st='')=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="${st}">${I[n]}</svg>`;
+const ag=(n,sm)=>`<span class="ag ${n} ${sm?'sm':''}">${ic(n,sm?14:19)}</span>`;
+const sb='<div class="sb"><span>9:41</span><i></i></div>';
+const mark='<svg width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="var(--tile)"/><path d="M11 26V13.5c3.6 5.6 10.4 5.6 14 0V26" fill="none" stroke="#f5f1ea" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="10.6" r="1.9" fill="#f59e0b"/></svg>';
+const comp=a=>`<div class="comp"><span class="ib">${ic('plus')}</span><span class="g">向 ${a} 发送消息</span><span class="mic">${ic('mic')}</span></div>`;
+const head=(l,a,t,sub)=>`<div class="hd"><span class="ib">${ic(l,22)}</span>${ag(a)}<div class="g" style="padding-left:4px"><div class="t" style="font-size:17px;line-height:1.35">${t}</div><div class="x">${sub}</div></div><span class="ib">${ic('more',22)}</span></div>`;
+const S={
+home:()=>sb+`<div class="hd" style="padding:4px 8px 4px 16px">${mark}<div class="g" style="padding-left:4px"><div class="r" style="gap:4px"><span class="t" style="font-size:17px;line-height:1.35">演示工作台</span>${ic('down',16)}</div><div class="x r" style="gap:5px"><span class="dot"></span>已连接</div></div><span class="ib">${ic('set',22)}</span></div>
+<div class="g" style="padding:8px 16px 0">
+<div style="font-size:20px;font-weight:600;padding:0 4px 10px">2 件事等你处理</div>
+<div class="card"><div class="r">${ag('claude')}<div class="g"><div class="t">检查天气卡片测试</div><div class="x">weather-app · Claude Code · 1 分钟前</div></div><span class="tag">等审批</span></div>
+<div class="cmd"><span>pnpm test</span></div><div class="btns"><span class="b">拒绝</span><span class="b pri">允许一次</span></div></div>
+<div class="card r" style="margin-top:8px">${ag('ccdesk')}<div class="g"><div class="t">核对城市搜索结果</div><div class="x">weather-app · 要写入 cities.json</div></div><span class="tag">等审批</span></div>
+<div class="sec">正在跑</div>
+<div class="card r">${ag('ccdesk')}<div class="g"><div class="t">给天气卡片加降雨概率，并补上测试</div><div class="x">weather-app · 正在运行 pnpm test</div></div><span class="ring"></span></div>
+<div class="sec">刚完成</div>
+<div class="card r">${ag('codex')}<div class="g"><div class="t">完善天气卡片</div><div class="x">weather-app · 12 项测试通过，构建成功</div></div><span class="x">2 分钟前</span></div>
+<div class="sec">全部会话</div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${[['codex','Codex',2],['claude','Claude',3],['deepseek','DeepSeek',2],['ccdesk','CC Desk',10]].map(([a,n,c])=>`<div class="card" style="padding:10px 0 8px;display:grid;justify-items:center;gap:5px">${ag(a)}<div style="font-size:13px;font-weight:600;line-height:1.2">${n}</div><div class="x" style="line-height:1.2">${c} 个会话</div></div>`).join('')}</div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);padding:0 16px 16px;flex:none">${[['todo','事项'],['inbox','收件箱'],['book','问知识库']].map(([i,n])=>`<div class="r" style="justify-content:center;gap:7px;height:44px;font-size:13px;font-weight:500">${ic(i,18)}${n}</div>`).join('')}</div>`,
+approve:()=>sb+head('menu','claude','检查天气卡片测试','weather-app · Claude Code')+`<div class="g" style="padding:12px 16px 0">
+<div class="bub">请运行天气卡片的测试，确认修改没有影响现有功能。</div>
+<div class="au">${ag('claude',1)}Claude Code</div><div>测试已准备好。运行前需要你确认这次命令。</div>
+</div><div style="padding:0 12px 12px;flex:none"><div class="card" style="padding:16px;box-shadow:0 0 0 1.5px var(--sig)">
+<div class="r" style="gap:8px;color:var(--sig);font-weight:600">${ic('shield',18)}<span class="g">要运行一条命令</span><span class="x">等了 1 分钟</span></div>
+<div class="cmd" style="padding:12px;font-size:15px"><span>pnpm test</span><span style="color:var(--muted)">${ic('copy',17)}</span></div>
+<div class="m" style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin-top:12px"><span>用途</span><span style="color:var(--text)">验证天气卡片的单元测试</span><span>目录</span><span style="color:var(--text)">~/code/weather-app</span></div>
+<div class="btns" style="margin-top:16px"><span class="b" style="height:48px">拒绝</span><span class="b pri" style="height:48px">允许一次</span></div></div>
+<div class="r m" style="justify-content:center;gap:6px;padding-top:12px">${ic('stop',16)}停止这个任务</div></div>`+comp('Claude Code'),
+chat:()=>sb+head('menu','codex','完善天气卡片','weather-app · Codex')+`<div class="g" style="padding:12px 16px 0">
+<div class="bub">请完善天气卡片：显示温度和降雨概率，并补上测试。</div>
+<div class="au">${ag('codex',1)}Codex</div><div>先检查卡片组件和测试，再补齐天气信息，保持现有布局。</div>
+<div class="r m" style="gap:8px;padding:12px 0"><span style="color:var(--ok)">${ic('check',16)}</span><span class="g">构建项目，共 3 步</span>${ic('right',16)}</div>
+<div>已补齐温度和降雨概率，空数据时显示占位。</div>
+<div class="code"><header>WeatherCard.tsx<span>${ic('copy',14)}复制</span></header><pre>&lt;<b class="n" style="font-weight:400">WeatherCard</b>
+  <span class="a">temperature</span>={<span class="k">24</span>}
+  <span class="a">rainChance</span>={<span class="k">30</span>}
+  <span class="a">placeholder</span>=<span class="s">"暂无数据"</span>
+/&gt;</pre></div>
+<div class="r" style="gap:8px;align-items:flex-start"><span style="color:var(--ok);padding-top:2px">${ic('check',18)}</span><span><b style="font-weight:600">验证完成</b>：12 项测试通过，构建成功。</span></div>
+</div><div class="chips"><span class="chip">继续</span><span class="chip">总结一下目前的进展</span><span class="chip">先跑测试，再告诉我结果</span></div>`+comp('Codex'),
+list:()=>{const w=s=>({run:'<span class="ring"></span>',wait:'<span class="dot" style="background:var(--sig);width:9px;height:9px"></span>',bad:`<span style="color:var(--bad)">${ic('bang',16)}</span>`,'':''}[s]);
+const row=(s,t,p,d)=>`<div class="row"><span class="st">${w(s)}</span><div class="g"><div class="r" style="gap:8px"><span class="t g">${t}</span><span class="x">${d}</span></div><div class="m" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${s=='wait'?'color:var(--sig)':s=='bad'?'color:var(--bad)':''}">${p}</div></div></div>`;
+const g=(n,c)=>`<div class="grp">${ic('down',16)}${ic('folder',16)}<span class="g" style="color:var(--text)">${n}</span><span style="padding-right:4px">${c}</span></div>`;
+return sb+head('left','ccdesk','CC Desk','<span class="r" style="gap:5px"><span class="dot"></span>已连接 · 10 个会话</span>')+`<div style="margin:4px 16px 0;height:44px;border-radius:12px;background:var(--bg2);display:flex;align-items:center;gap:8px;padding:0 14px;color:var(--muted);flex:none">${ic('search',18)}搜索会话</div>
+<div class="g" style="padding:0 16px;overflow:hidden">${g('weather-app',4)}${row('run','给天气卡片加降雨概率，并补上测试','正在运行：pnpm test','刚刚')}${row('wait','核对城市搜索结果','等你审批：写入 cities.json','09:35')}${row('','修复登录页在横屏时的布局','横屏下按钮不再被遮住，已补截图','昨天')}${row('','发布前检查清单','8 项都已核对，可以发布','昨天')}
+${g('shop-api',3)}${row('bad','支付回调失败时按指数退避重试','额度用完，换个模型可以接着做','12月13日')}${row('','补充订单接口的单元测试','新增 14 个用例，全部通过','12月11日')}${row('','整理接口文档','已按模块拆成 5 页','12月7日')}
+${g('notes',3)}${row('','写本周周报','初稿写好了，还缺两项数据','08:30')}${row('','整理读书笔记','已归成 3 个主题','12月14日')}${row('','下周的发布安排','排好了 2 次发布','12月10日')}</div>`}};
+
+const ph=(l,ti,sub,r='')=>`<div class="hd"><span class="ib">${ic(l,22)}</span><div class="g"><div class="t" style="font-size:17px;line-height:1.35">${ti}</div>${sub?`<div class="x">${sub}</div>`:''}</div>${r}</div>`;
+const li=(i,a,v,sub)=>`<div class="li">${i?`<span style="color:var(--muted)">${ic(i,19)}</span>`:''}<div class="g"><div class="${sub?'t':''}" style="${sub?'font-weight:500':''}">${a}</div>${sub?`<div class="x">${sub}</div>`:''}</div>${v}</div>`;
+const go=v=>`<span class="v">${v||''}${ic('right',16)}</span>`,sw=o=>`<span class="sw ${o?'on':''}"></span>`;
+const ir=(s,a,b,d)=>`<div class="li" style="align-items:flex-start;padding:11px 14px"><span style="width:18px;height:22px;display:grid;place-items:center;flex:none;color:${s=='bad'?'var(--bad)':s=='ok'?'var(--ok)':'var(--muted)'}">${s=='run'?'<span class="ring"></span>':ic({ok:'check',bad:'bang',wait:'clock'}[s],16)}</span><div class="g"><div class="r" style="gap:8px"><span class="t g" style="font-weight:500">${a}</span><span class="x">${d}</span></div><div class="x" style="${s=='bad'?'color:var(--bad)':''}">${b}</div></div></div>`;
+const M={
+inbox:()=>sb+ph('left','收件箱','存到 演示工作台，电脑会接着处理')+`<div class="g" style="padding:8px 16px 0">
+<div class="lc"><div style="padding:14px;min-height:88px">https://example.com/lesson-12<br><span class="m">第 12 课：支持向量机入门</span></div>
+${li('link','剪贴板里还有一条链接','<span style="font-weight:600;font-size:13px">粘贴</span>')}
+${li('msg','照这个给我的课加一节',`<span class="v">${ic('x',16)}</span>`)}
+<div style="padding:4px 14px 14px"><span class="big ink">存进收件箱</span></div></div>
+<div class="sec" style="padding-top:20px">最近存的</div><div class="lc">
+${ir('run','机器学习实验怎么写得清楚','正在整理成笔记','刚刚')}${ir('wait','下学期选修课大纲（文字）','排队中 · 要求：对比去年的版本','12:40')}${ir('ok','用 Python 画决策边界','已整理成笔记，并建了事项','昨天')}${ir('bad','实验室开放日报名','打不开这个网页，可能要登录','昨天')}${ir('ok','三种常见的核函数对比','已整理成笔记','12月19日')}</div></div>`,
+kb:()=>sb+ph('left','问知识库','只根据 演示工作台 上的笔记回答',`<span class="ib">${ic('history',21)}</span>`)+`<div class="g" style="padding:12px 16px 0;overflow:hidden">
+<div class="bub" style="width:fit-content;margin-left:auto">SVM 的核函数怎么选？</div>
+<div style="margin-top:20px">先试线性核：特征多、样本少时通常够用，<span class="nb">也最快。<span class="cite">1</span></span></div>
+<div style="margin-top:10px">线性核效果不好，再换 RBF，用交叉验证同时调 C 和 gamma。<span class="cite">1</span><span class="cite">2</span></div>
+<div style="margin-top:10px">多项式核参数多、容易过拟合，笔记里只建议在图像特征上试。<span class="cite">2</span></div>
+<div class="x" style="margin-top:12px">用时 28 秒 · 引用 2 处</div>
+<div class="sec">出处</div><div class="lc">
+${[['1','支持向量机课堂笔记','核函数 · 第 42–58 行','线性可分或特征维度很高时，优先用线性核……'],['2','实验三：鸢尾花分类','参数搜索 · 第 17–30 行','RBF 在 C=10、gamma=0.1 时验证集最好……']].map(a=>`<div class="li" style="align-items:flex-start;padding:12px 14px"><span class="cite" style="margin-top:3px">${a[0]}</span><div class="g"><div class="t">${a[1]}</div><div class="x">${a[2]}</div><div class="m" style="margin-top:2px">${a[3]}</div></div><span style="color:var(--muted);padding-top:3px">${ic('right',16)}</span></div>`).join('')}
+${li('','其他相关笔记',go('3 篇'))}</div></div>
+<div class="comp"><span class="g" style="padding-left:18px">再问一个问题</span><span class="mic">${ic('up')}</span></div>`,
+items:()=>sb+ph('left','事项','',`<span class="b ink" style="height:38px;padding:0 14px 0 10px;display:flex;gap:5px;align-items:center;font-size:14px;margin-right:8px">${ic('plus',17)}新建</span>`)+`<div class="tabs"><span class="tab">待处理<b>1</b></span><span class="tab">进行中<b>1</b></span><span class="tab on">待验证<b class="cnt">3</b></span><span class="tab">完成<b>8</b></span><span class="tab">退回<b>0</b></span></div>
+<div class="g" style="padding:0 16px"><div class="m" style="padding:0 4px 10px">Agent 已经做完，等你验收。</div>
+${[['codex','天气卡片显示降雨概率','Codex 做完了 · 2 分钟前','12 项测试通过，构建成功'],['claude','补充空数据状态测试','Claude Code 做完了 · 1 小时前','新增 6 个用例，覆盖空列表和断网'],['ccdesk','把接口文档拆成 5 页','CC Desk 做完了 · 昨天','按模块拆分，旧链接都能跳转']].map(a=>`<div class="card" style="margin-bottom:8px;padding:14px"><div class="r">${ag(a[0])}<div class="g"><div class="t">${a[1]}</div><div class="x">${a[2]}</div></div><span style="color:var(--muted)">${ic('right',16)}</span></div><div class="m" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">${a[3]}</div></div>`).join('')}</div>`,
+newitem:()=>sb+ph('x','新建事项','保存后可以再交给 Agent',`<span class="b ink" style="height:38px;padding:0 18px;font-size:14px;margin-right:8px">保存</span>`)+`<div class="g" style="padding:12px 20px 0"><div style="font-size:20px;font-weight:600">深色模式下看不清降雨概率</div>
+<div style="height:1px;background:var(--line);margin:14px 0"></div><div>首页天气卡片的降雨概率在深色模式下太暗，改成和温度一样的亮度。改完截两张图：晴天和雨天。</div>
+<div class="r" style="gap:8px;margin-top:20px"><span class="th" style="background:linear-gradient(160deg,#5f86b8,#a9c3dd);color:#fff">${ic('image',22)}</span><span class="th" style="background:linear-gradient(160deg,#2b3340,#566173);color:#fff">${ic('image',22)}</span><span class="th" style="border:1.5px dashed var(--line)">${ic('plus',22)}</span></div>
+<div class="r m" style="gap:6px;margin-top:20px">${ic('mic',15)}由语音整理<span style="text-decoration:underline;text-underline-offset:3px">看原话</span></div></div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 20px 24px;border-top:1px solid var(--line);flex:none"><span class="ib">${ic('image',22)}</span><span class="g m">点麦克风接着说</span><span class="mic ink" style="width:48px;height:48px;border-radius:50%;display:grid;place-items:center">${ic('mic',21)}</span></div>`,
+settings:()=>sb+ph('left','设置','')+`<div class="g" style="padding:8px 16px 0">
+<div class="lc" style="margin-bottom:20px"><div class="li" style="padding:14px"><span class="ag" style="--c:var(--text)">${ic('monitor',19)}</span><div class="g"><div class="t">演示工作台</div><div class="x r" style="gap:5px"><span class="dot"></span>在线 · 电脑与配对</div></div>${go()}</div></div>
+<div class="lc">${li('bell','通知',go('已开启'))}${li('palette','外观与触感',go('跟随系统'))}${li('mic','语音输入',go('已配置'))}${li('zap','常用指令',go('6 条'))}</div><div style="height:8px"></div>
+<div class="lc">${li('sliders','Codex 运行策略',go('直接执行'))}</div><div style="height:8px"></div>
+<div class="lc">${li('msg','反馈问题',go())}${li('download','版本与更新',go('0.4.8 · 已是最新'))}</div><div style="height:8px"></div>
+<div class="lc">${li('wrench','高级',go('手动连接、诊断'))}</div></div>`,
+look:()=>sb+ph('left','外观与触感','')+`<div class="g" style="padding:8px 16px 0">
+<div class="lc" style="padding:16px;background:var(--bg2)"><div class="bub" style="width:fit-content;margin-left:auto;background:var(--bg1)">字号这样合适吗？</div><div style="margin-top:12px">合适。这里会跟着下面的设置变。</div></div>
+<div class="sec">主题</div><div class="seg"><span class="on">跟随系统</span><span>浅色</span><span>深色</span></div>
+<div class="sec">聊天字号</div><div class="seg"><span>小</span><span class="on">标准</span><span>大</span><span>特大</span></div>
+<div style="height:20px"></div><div class="lc">${li('','跟随系统取色',sw(0),'打开后，颜色跟着手机壁纸变')}${li('','发送和审批时轻微震动',sw(1))}</div>
+<div class="sec">会话里显示</div><div class="lc">${li('','工具卡片',sw(1),'执行过的命令和改过的文件')}${li('','工具结果摘要',sw(0),'每一步的输出开头几行')}</div></div>`,
+computer:()=>S.home()+`<div class="dim"></div><div class="sheet"><div style="font-size:17px;font-weight:600;padding:0 4px 12px">选择电脑</div><div class="lc">
+${li('monitor','演示工作台',ic('check',19),'<span class="r" style="gap:5px"><span class="dot"></span>在线</span>')}${li('monitor','书房主机','','<span class="r" style="gap:5px"><span class="dot"></span>在线</span>')}${li('monitor','旧笔记本','','<span class="r" style="gap:5px"><span class="dot" style="background:var(--muted)"></span>离线</span>')}</div><div class="lc" style="margin-top:12px">${li('plus','添加电脑',go())}</div></div>`,
+feedback:()=>sb+ph('left','反馈问题','')+`<div class="g" style="padding:8px 16px 0"><div class="lc"><div style="padding:14px;min-height:104px;position:relative">深色模式下，天气卡片的降雨概率几乎看不见。<span style="position:absolute;right:10px;bottom:10px;color:var(--muted)">${ic('mic',20)}</span></div>
+${li('','提交到',go('MobiCodex · 公开'))}${li('','自动附带',go('版本、页面、机型'))}</div>
+<div class="m" style="padding:10px 4px 14px">提交前先给你预览，路径、邮箱和密钥会自动隐藏。</div><span class="big ink">预览</span>
+<div class="sec" style="padding-top:24px">我的反馈</div><div class="lc">${ir('ok','列表滑到底会跳回顶部','0.4.8 已修复','12月20日')}${ir('wait','长按图片没有反应','已提交，等待处理','12月18日')}${ir('bad','链接点了打不开','没提交成功，电脑连不上 GitHub','12月18日')}</div></div>`};
+Object.assign(S,M);const MN={inbox:'收件箱',kb:'问知识库',items:'事项',newitem:'新建事项',settings:'设置',look:'设置 › 外观与触感',computer:'切换电脑（弹层）',feedback:'反馈问题'};
+const MAIN=['home','approve','chat','list'];
+const N={home:'首页',approve:'会话：等你审批',chat:'会话：完成',list:'会话列表'};
+const q=new URLSearchParams(location.search),c=q.get('c')||'a',s=q.get('s');
+if(s)document.body.innerHTML=`<div style="padding:20px"><div class="p ${q.get('t')||'light'} c${c}">${S[s]()}</div></div>`;
+else if(q.get('b')=='mod'){const th=q.get('t')||'light',K=Object.keys(M);document.body.innerHTML=`<div id="board"><h1>MobiCodex 功能页效果图 · ${th=='light'?'浅色':'深色'}</h1><p>有内容的功能改成整页，只选一下就走的才用弹层。内容为演示数据。</p>${[K.slice(0,4),K.slice(4)].map(r=>`<div class="line">${r.map(k=>`<figure class="fr"><figcaption>${MN[k]}</figcaption><div class="p ${th} c${c}">${S[k]()}</div></figure>`).join('')}</div>`).join('')}</div>`}
+else document.body.innerHTML=`<div id="board"><h1>MobiCodex 界面效果图 · 方案 ${c=='a'?'A 琥珀':'B 靛蓝'}</h1><p>${c=='a'?'主色取自 App 图标上的琥珀点，只出现在需要你动手的地方':'主按钮用靛蓝，琥珀只表示“等你处理”'}。内容为演示数据。</p>${['light','dark'].map(t=>`<div class="line">${MAIN.map(k=>`<figure class="fr"><figcaption>${N[k]}${t=='dark'?'（深色）':''}</figcaption><div class="p ${t} c${c}">${S[k]()}</div></figure>`).join('')}</div>`).join('')}</div>`;
+</script></body></html>
