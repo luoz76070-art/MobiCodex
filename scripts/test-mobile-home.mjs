@@ -15,14 +15,15 @@ await build({
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'home.cjs'));
 
-const approval = { id: 'r1', kind: 'approval', title: '运行命令', detail: 'pnpm test', risks: [], canAllow: true, canDeny: true };
+const approval = { id: 'r1', kind: 'approval', title: '运行命令', detail: 'pnpm test', risks: [], canAllow: true, canDeny: true, complete: true };
 const item = { key: 'agent:claude:s1', title: '检查测试', running: true, requests: [approval], lastTurn: null, updatedAt: '2026-12-22T08:00:00Z' };
 
 test('only one complete, risk-free approval can be decided from the home page', () => {
   const direct = request => m.directApproval({ ...item, requests: [{ ...approval, ...request }] });
   assert.equal(m.directApproval(item), approval);
   assert.equal(direct({ risks: ['删除文件'] }), null); assert.equal(direct({ canAllow: false }), null); assert.equal(direct({ canDeny: false }), null);
-  assert.equal(direct({ detail: `${'x'.repeat(239)}…` }), null, 'cut by the gateway'); assert.equal(direct({ detail: ' ' }), null, 'nothing to judge');
+  assert.equal(direct({ complete: false }), null, 'cut, or more to judge than the text says');
+  assert.equal(direct({ complete: undefined }), null, 'an older gateway may show only the directory'); assert.equal(direct({ detail: ' ' }), null, 'nothing to judge');
   assert.equal(direct({ kind: 'question' }), null);
   assert.equal(m.directApproval({ ...item, requests: [approval, { ...approval, id: 'r2' }] }), null, 'several requests need the session');
 });
@@ -70,7 +71,7 @@ test('a plain approval is decided once, even when tapped twice, and leaves the l
   assert.match(f.text(), /现在没有要你处理的事/, 'still listed by the gateway for a moment, but already decided'); assert.match(f.text(), /已允许：检查测试/);
 });
 test('risky, cut and question requests only open the session', async t => {
-  for (const request of [{ ...approval, risks: ['删除文件'], canAllow: false }, { ...approval, detail: `${'x'.repeat(239)}…` }, { ...approval, kind: 'question', canAllow: false, canDeny: false, detail: '用哪种格式？' }]) {
+  for (const request of [{ ...approval, risks: ['删除文件'], canAllow: false }, { ...approval, complete: false, detail: `${'x'.repeat(239)}…` }, { ...approval, kind: 'question', canAllow: false, canDeny: false, detail: '用哪种格式？' }]) {
     const f = page(t, { get: async () => ({ items: [{ ...item, requests: [request] }] }), post: () => assert.fail('must not decide') });
     await f.settle(); assert.equal(f.button('允许一次'), undefined); assert.equal(f.button('拒绝'), undefined);
     f.row().props.onClick(); assert.deepEqual(f.opened, [['claude', 's1']]);

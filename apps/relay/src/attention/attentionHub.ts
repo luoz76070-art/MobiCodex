@@ -8,6 +8,7 @@ import type { DesktopApproval } from "../desktop/desktopApprovals.js";
 import type { DesktopControl, DesktopStreamSnapshot } from "../desktop/desktopControl.js";
 import type { UserInputRequest } from "../desktop/desktopQuestions.js";
 import type { CodexStore } from "../store/codexStore.js";
+import { permissionText } from "./permissionText.js";
 import { commandRisks } from "./risk.js";
 
 /** A thread or session the phone sent work to; F1 notifies when it finishes or needs the user. */
@@ -19,6 +20,8 @@ export type AttentionRequest = {
   id: string; kind: "approval" | "question"; title: string; detail: string;
   /** Non-empty means the phone must open the app: notifications never offer "allow" for these. */
   risks: string[]; canAllow: boolean; canDeny: boolean;
+  /** `detail` shows the whole command. Without it a phone must open the session before allowing. */
+  complete: boolean;
 };
 export type AttentionItem = {
   key: string; source: AttentionTarget["source"]; agentId: string | null; threadId: string; title: string;
@@ -39,6 +42,8 @@ type Entry = {
 type Deps = { desktop: DesktopControl; liveTurns: LiveTurnController; gateway: AgentGateway; codex: Pick<CodexStore, "getThreadSummary">; now?: () => number };
 
 const clip = (text: string, limit = attentionLimits.detail) => { const value = text.replace(/\s+/g, " ").trim(); return value.length > limit ? `${value.slice(0, limit - 1)}…` : value; };
+/** Clipping also folds line breaks, so a multi-line command never counts as shown in full. */
+const shownWhole = (text: string) => Boolean(text.trim()) && clip(text) === text.trim();
 export function attentionKey(target: AttentionTarget) {
   return target.source === "agent" ? `agent:${target.agentId}:${target.sessionId}` : `${target.source}:${target.threadId}`;
 }
@@ -54,20 +59,22 @@ function codexApproval(approval: DesktopApproval | LiveApproval): AttentionReque
   const risks = approval.kind === "permissions" ? ["权限变更要在 App 里确认"] : approval.kind === "unsupported" ? ["要在 App 里处理"] : commandRisks(approval.command);
   const blocked = "unavailableReason" in approval && Boolean(approval.unavailableReason), decisions = approval.availableDecisions as string[];
   return { id: approval.id, kind: "approval", title: approvalTitles[approval.kind], detail: clip(detail), risks,
-    canAllow: !blocked && !risks.length && decisions.includes("accept"), canDeny: !blocked && decisions.includes("decline") };
+    canAllow: !blocked && !risks.length && decisions.includes("accept"), canDeny: !blocked && decisions.includes("decline"),
+    complete: approval.kind === "command" && shownWhole(approval.command ?? "") };
 }
 function codexQuestion(input: UserInputRequest): AttentionRequest {
-  return { id: input.id, kind: "question", title: "需要你回答", detail: clip(input.questions[0]?.question ?? ""), risks: [], canAllow: false, canDeny: false };
+  return { id: input.id, kind: "question", title: "需要你回答", detail: clip(input.questions[0]?.question ?? ""), risks: [], canAllow: false, canDeny: false, complete: false };
 }
 function agentRequests(snapshot: AgentSessionSnapshot): AttentionRequest[] {
   const permissions = snapshot.permissions.filter(item => item.status === "pending").map((item): AttentionRequest => {
-    const detail = item.resources.length ? item.resources.join("\n") : item.detail;
-    const risks = commandRisks(`${detail}\n${item.detail}`);
-    return { id: item.id, kind: "approval", title: `申请权限：${clip(item.action, 40)}`, detail: clip(detail), risks,
-      canAllow: !item.unavailableReason && !risks.length && item.decisions.includes("once"), canDeny: !item.unavailableReason && item.decisions.includes("reject") };
+    const { text, whole } = permissionText(item, snapshot.agentId, snapshot.session.directory);
+    const risks = commandRisks(`${text}\n${item.resources.join("\n")}\n${item.detail}`), complete = whole && shownWhole(text);
+    // A notification offers 允许 too, so an agent's request is only allowed from outside when the text says it all.
+    return { id: item.id, kind: "approval", title: `申请权限：${clip(item.action, 40)}`, detail: clip(text), risks, complete,
+      canAllow: complete && !item.unavailableReason && !risks.length && item.decisions.includes("once"), canDeny: !item.unavailableReason && item.decisions.includes("reject") };
   });
   const questions = snapshot.questions.filter(item => item.status === "pending").map((item): AttentionRequest =>
-    ({ id: item.id, kind: "question", title: "需要你回答", detail: clip(item.questions[0]?.question ?? ""), risks: [], canAllow: false, canDeny: false }));
+    ({ id: item.id, kind: "question", title: "需要你回答", detail: clip(item.questions[0]?.question ?? ""), risks: [], canAllow: false, canDeny: false, complete: false }));
   return [...permissions, ...questions];
 }
 
