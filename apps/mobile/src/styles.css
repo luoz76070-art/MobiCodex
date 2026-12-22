@@ -2416,7 +2416,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .handoff-panel .primary-button { color: var(--on-accent); background: var(--accent); }
 .handoff-panel ul { list-style: none; padding: 0; }
 .handoff-panel li { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-8) 0; }
-.handoff-panel li span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
 .handoff-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font: inherit; }
 
 /* Execution notes stay visible; only consecutive tool details use a live summary. */

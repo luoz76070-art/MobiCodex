@@ -11,7 +11,7 @@ const read = file => readFile(file, 'utf8');
 // Classes that are only hooks for tests and DOM queries, or are styled through a parent selector.
 const hooks = new Set([
   'agent-create', 'question-other', 'approval-command', 'pairing-section',
-  'handoff-resolve', 'item-state-actions', 'product-standalone', 'voice-history', 'voice-history-list', 'brand-mark',
+  'product-standalone', 'voice-history', 'voice-history-list', 'brand-mark',
 ]);
 
 async function usedClasses() {

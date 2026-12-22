@@ -69,8 +69,8 @@ export function ItemHandoff({ item, send, disabled, onItem, onOpenTarget }: Prop
     if (alive.current) { onItem(response.item); setUnknown(null); }
   }
   function status(record: HandoffRecord) {
-    return <li key={record.handoffId}>
-      <span className={record.status === 'unknown' || record.status === 'queued' ? 'handoff-signal' : undefined}>第{record.sendNumber}次发送 · {handoffLabels[record.status]}</span>
+    return <li key={record.handoffId} className="handoff-record">
+      <strong className={record.status === 'unknown' || record.status === 'queued' ? 'handoff-signal' : undefined}>第{record.sendNumber}次发送 · {handoffLabels[record.status]}</strong>
       <p>{agentLabels[record.target.agentId]} · {record.target.title} · {record.target.cwd}</p>
       <button disabled={busy || disabled} onClick={() => onOpenTarget(record.target)}>去目标会话核对</button>
       <button disabled={busy || disabled} onClick={() => void run(() => refresh(record.handoffId).then(() => {}))}>查询送达结果</button>
