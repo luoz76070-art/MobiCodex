@@ -134,15 +134,15 @@ ${g('notes',3)}${row('','写本周周报','初稿写好了，还缺两项数据'
 const ph=(l,ti,sub,r='')=>`<div class="hd"><span class="ib">${ic(l,22)}</span><div class="g"><div class="t" style="font-size:17px;line-height:1.35">${ti}</div>${sub?`<div class="x">${sub}</div>`:''}</div>${r}</div>`;
 const li=(i,a,v,sub)=>`<div class="li">${i?`<span style="color:var(--muted)">${ic(i,19)}</span>`:''}<div class="g"><div class="${sub?'t':''}" style="${sub?'font-weight:500':''}">${a}</div>${sub?`<div class="x">${sub}</div>`:''}</div>${v}</div>`;
 const go=v=>`<span class="v">${v||''}${ic('right',16)}</span>`,sw=o=>`<span class="sw ${o?'on':''}"></span>`;
-const ir=(s,a,b,d)=>`<div class="li" style="align-items:flex-start;padding:11px 14px"><span style="width:18px;height:22px;display:grid;place-items:center;flex:none;color:${s=='bad'?'var(--bad)':s=='ok'?'var(--ok)':'var(--muted)'}">${s=='run'?'<span class="ring"></span>':ic({ok:'check',bad:'bang',wait:'clock'}[s],16)}</span><div class="g"><div class="r" style="gap:8px"><span class="t g" style="font-weight:500">${a}</span><span class="x">${d}</span></div><div class="x" style="${s=='bad'?'color:var(--bad)':''}">${b}</div></div></div>`;
+const ir=(s,a,b,d,m)=>`<div class="li" style="align-items:flex-start;padding:11px 14px"><span style="width:18px;height:22px;display:grid;place-items:center;flex:none;color:${s=='bad'?'var(--bad)':s=='ok'?'var(--ok)':'var(--muted)'}">${s=='run'?'<span class="ring"></span>':ic({ok:'check',bad:'bang',wait:'clock'}[s],16)}</span><div class="g"><div class="r" style="gap:8px"><span class="t g" style="font-weight:500">${a}</span><span class="x">${d}</span></div><div class="x" style="${s=='bad'?'color:var(--bad)':''}">${b}</div></div>${m?`<span style="width:36px;height:40px;margin:0 -10px 0 -4px;display:grid;place-items:center;color:var(--muted);flex:none">${ic('more',18)}</span>`:''}</div>`;
 const M={
-inbox:()=>sb+ph('left','收件箱','存到 演示工作台，电脑会接着处理')+`<div class="g" style="padding:8px 16px 0">
+inbox:toast=>sb+ph('left','收件箱','存到 演示工作台，电脑会接着处理')+`<div class="g" style="padding:8px 16px 0">
 <div class="lc"><div style="padding:14px;min-height:88px">https://example.com/lesson-12<br><span class="m">第 12 课：支持向量机入门</span></div>
 ${li('link','剪贴板里还有一条链接','<span style="font-weight:600;font-size:13px">粘贴</span>')}
 ${li('msg','照这个给我的课加一节',`<span class="v">${ic('x',16)}</span>`)}
 <div style="padding:4px 14px 14px"><span class="big ink">存进收件箱</span></div></div>
 <div class="sec" style="padding-top:20px">最近存的</div><div class="lc">
-${ir('run','机器学习实验怎么写得清楚','正在整理成笔记','刚刚')}${ir('wait','下学期选修课大纲（文字）','排队中 · 要求：对比去年的版本','12:40')}${ir('ok','用 Python 画决策边界','已整理成笔记，并建了事项','昨天')}${ir('bad','实验室开放日报名','打不开这个网页，可能要登录','昨天')}${ir('ok','三种常见的核函数对比','已整理成笔记','12月19日')}</div></div>`,
+${ir('run','机器学习实验怎么写得清楚','正在整理成笔记','刚刚',1)}${ir('wait','下学期选修课大纲（文字）','排队中 · 要求：对比去年的版本','12:40',1)}${ir('ok','用 Python 画决策边界','已整理成笔记，并建了事项','昨天',1)}${ir('bad','实验室开放日报名','打不开这个网页，可能要登录','昨天',1)}${ir('ok','三种常见的核函数对比','已整理成笔记','12月19日',1)}</div></div>${toast||''}`,
 kb:()=>sb+ph('left','问知识库','只根据 演示工作台 上的笔记回答',`<span class="ib">${ic('history',21)}</span>`)+`<div class="g" style="padding:12px 16px 0;overflow:hidden">
 <div class="bub" style="width:fit-content;margin-left:auto">SVM 的核函数怎么选？</div>
 <div style="margin-top:20px">先试线性核：特征多、样本少时通常够用，<span class="nb">也最快。<span class="cite">1</span></span></div>
@@ -179,11 +179,21 @@ feedback:()=>sb+ph('left','反馈问题','')+`<div class="g" style="padding:8px 
 ${li('','提交到',go('MobiCodex · 公开'))}${li('','自动附带',go('版本、页面、机型'))}</div>
 <div class="m" style="padding:10px 4px 14px">提交前先给你预览，路径、邮箱和密钥会自动隐藏。</div><span class="big ink">预览</span>
 <div class="sec" style="padding-top:24px">我的反馈</div><div class="lc">${ir('ok','列表滑到底会跳回顶部','0.4.8 已修复','12月20日')}${ir('wait','长按图片没有反应','已提交，等待处理','12月18日')}${ir('bad','链接点了打不开','没提交成功，电脑连不上 GitHub','12月18日')}</div></div>`};
-Object.assign(S,M);const MN={inbox:'收件箱',kb:'问知识库',items:'事项',newitem:'新建事项',settings:'设置',look:'设置 › 外观与触感',computer:'切换电脑（弹层）',feedback:'反馈问题'};
+Object.assign(S,M);
+const kv=(a,b)=>`<div class="li" style="min-height:44px"><span class="m" style="width:44px">${a}</span><span class="g">${b}</span></div>`;
+const D={
+saved:()=>S.inbox(`<div class="ink" style="position:absolute;left:16px;right:16px;bottom:20px;height:48px;border-radius:14px;display:flex;align-items:center;padding:0 18px;box-shadow:0 6px 20px #0003"><span class="g">已存进收件箱</span><b style="font-weight:600">撤回</b></div>`),
+more:()=>S.inbox()+`<div class="dim"></div><div class="sheet"><div style="font-size:17px;font-weight:600;padding:0 4px">用 Python 画决策边界</div><div class="x" style="padding:2px 4px 12px">https://example.com/decision-boundary</div>
+<div class="lc">${kv('状态','<span class="r" style="gap:6px"><span style="color:var(--ok)">'+ic('check',16)+'</span>已处理</span>')}${kv('结果','已整理成笔记，并建了事项')}${kv('存入','昨天 16:20')}</div>
+<div class="big" style="margin-top:16px;color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 45%,transparent)">删除这条</div>
+<div class="x" style="padding:10px 4px 0">电脑会撤回据它整理出的内容。还没开始的事项一起退回，已经开始的不动。</div></div>`,
+hist:()=>sb+ph('left','最近问过','点一条看当时的回答')+`<div class="g" style="padding:8px 16px 0"><div class="lc">${[['SVM 的核函数怎么选？','引用 2 处','刚刚'],['交叉验证分几折合适？','引用 3 处','昨天'],['去年的课程实验用了哪些数据集？','引用 4 处','昨天'],['期末项目的评分标准是什么？','没有引用','12月18日']].map(a=>`<div class="li" style="align-items:flex-start;padding:11px 14px"><div class="g"><div class="r" style="gap:8px"><span class="t g" style="font-weight:500">${a[0]}</span><span class="x">${a[2]}</span></div><div class="x">${a[1]}</div></div><span style="width:36px;height:40px;margin:0 -10px 0 -4px;display:grid;place-items:center;color:var(--muted);flex:none">${ic('more',18)}</span></div>`).join('')}</div></div>`};
+Object.assign(S,D);const DN={saved:'收件箱：刚存完可以撤回',more:'收件箱：点“⋯”看详情、删除',hist:'问知识库：历史也能删'};const MN={inbox:'收件箱',kb:'问知识库',items:'事项',newitem:'新建事项',settings:'设置',look:'设置 › 外观与触感',computer:'切换电脑（弹层）',feedback:'反馈问题'};
 const MAIN=['home','approve','chat','list'];
 const N={home:'首页',approve:'会话：等你审批',chat:'会话：完成',list:'会话列表'};
 const q=new URLSearchParams(location.search),c=q.get('c')||'a',s=q.get('s');
 if(s)document.body.innerHTML=`<div style="padding:20px"><div class="p ${q.get('t')||'light'} c${c}">${S[s]()}</div></div>`;
+else if(q.get('b')=='del'){document.body.innerHTML=`<div id="board" style="width:1298px"><h1>收件箱和问答历史的删除</h1><p>每条右边都有“⋯”，点开看详情和删除。内容为演示数据。</p>${['light','dark'].map(th=>`<div class="line">${Object.keys(D).map(k=>`<figure class="fr"><figcaption>${DN[k]}</figcaption><div class="p ${th} c${c}">${S[k]()}</div></figure>`).join('')}</div>`).join('')}</div>`}
 else if(q.get('b')=='mod'){const th=q.get('t')||'light',K=Object.keys(M);document.body.innerHTML=`<div id="board"><h1>MobiCodex 功能页效果图 · ${th=='light'?'浅色':'深色'}</h1><p>有内容的功能改成整页，只选一下就走的才用弹层。内容为演示数据。</p>${[K.slice(0,4),K.slice(4)].map(r=>`<div class="line">${r.map(k=>`<figure class="fr"><figcaption>${MN[k]}</figcaption><div class="p ${th} c${c}">${S[k]()}</div></figure>`).join('')}</div>`).join('')}</div>`}
 else document.body.innerHTML=`<div id="board"><h1>MobiCodex 界面效果图 · 方案 ${c=='a'?'A 琥珀':'B 靛蓝'}</h1><p>${c=='a'?'主色取自 App 图标上的琥珀点，只出现在需要你动手的地方':'主按钮用靛蓝，琥珀只表示“等你处理”'}。内容为演示数据。</p>${['light','dark'].map(t=>`<div class="line">${MAIN.map(k=>`<figure class="fr"><figcaption>${N[k]}${t=='dark'?'（深色）':''}</figcaption><div class="p ${t} c${c}">${S[k]()}</div></figure>`).join('')}</div>`).join('')}</div>`;
 </script></body></html>
