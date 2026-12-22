@@ -43,8 +43,9 @@ export function inboxListFailure(error: unknown): Error {
 /** `DELETE /api/inbox/:file` answer: the entry moved to the computer's `deleted/`; `card` says what became of its card. */
 export type InboxDeleted = { file: string; deleted: true; card: "returned" | "kept" | "missing" | null };
 
-export function inboxDeleteQuestion(item: Pick<InboxItem, "workItemUid">) {
-  return `删除这条？电脑上的脚本会撤回已经据它整理出的内容${item.workItemUid ? "，还没开始的事项卡会一起退回" : ""}。`;
+/** What 删除这条 does, shown under the button. */
+export function inboxDeleteConsequence(item: Pick<InboxItem, "workItemUid">) {
+  return `电脑上的脚本会撤回已经据它整理出的内容${item.workItemUid ? "，还没开始的事项卡会一起退回" : ""}。`;
 }
 
 export function inboxDeletedMessage(result: Pick<InboxDeleted, "card">, done = "已删除") {
@@ -71,4 +72,13 @@ export function inboxTime(iso: string, now = new Date()) {
   if (days === 0) return `今天 ${clock}`;
   if (days === 1) return `昨天 ${clock}`;
   return `${at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}年`}${at.getMonth() + 1}月${at.getDate()}日 ${clock}`;
+}
+
+/** Short form for list rows: 刚刚 / 12:40 / 昨天 / 12月17日 / 2025年12月17日. */
+export function inboxListTime(iso: string, now = new Date()) {
+  const full = inboxTime(iso, now);
+  if (!full) return "";
+  if (Math.abs(now.getTime() - Date.parse(iso)) < 60_000) return "刚刚";
+  const [day, clock] = full.split(" ");
+  return day === "今天" ? clock : day;
 }

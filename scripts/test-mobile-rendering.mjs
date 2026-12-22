@@ -229,7 +229,7 @@ test('U12 nested and loose lists keep structure and numbering; rules, quotes, h4
   assert.match(blocks, /<p>段落<\/p><hr\/><h4>小节<\/h4><blockquote><p>备注：<em>重点<\/em> 与 <del>旧<\/del><\/p><ul><li>引用列表<\/li><\/ul><\/blockquote><hr\/>/);
   assert.match(blocks, /<p>2 \* 3 \* 4 和 \*\* 不是粗体 \*\*<\/p>/);
   const fenced = render(h(MessageContent, { text: '1. 步骤\n   ```sh\n   pnpm test\n   ```\n2. 下一步' }));
-  assert.match(fenced, /<ol><li>步骤<\/li><\/ol><div class="code-block"><small>sh<\/small><pre><code>pnpm test<\/code><\/pre><\/div><ol start="2"><li>下一步<\/li><\/ol>/);
+  assert.match(fenced, /<ol><li>步骤<\/li><\/ol><div class="code-block"><div class="code-head"><small>sh<\/small><button[^>]*aria-label="复制代码"[^]*?<\/button><\/div><pre><code>pnpm test<\/code><\/pre><\/div><ol start="2"><li>下一步<\/li><\/ol>/);
 });
 
 test('U12 Kelivo shell: user text matches assistant size, assistant prose is full width, tables scroll', async () => {

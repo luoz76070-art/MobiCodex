@@ -26,20 +26,20 @@ test('native gateway offline decisions execute the production Java state machine
 test('the global offline switch reads and updates the shared notification preference', async () => {
   const source = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8');
   const ast = ts.createSourceFile('GlobalSettings.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let button;
+  let row;
   function visit(node) {
-    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === 'button'
-      && node.openingElement.attributes.properties.some(prop => ts.isJsxAttribute(prop) && prop.name.getText(ast) === 'aria-label' && prop.initializer?.getText(ast) === '"电脑离线时提醒"')) button = node.getText(ast);
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'SwitchRow'
+      && node.attributes.properties.some(prop => ts.isJsxAttribute(prop) && prop.name.getText(ast) === 'title' && prop.initializer?.getText(ast) === '"电脑离线时提醒"')) row = node.getText(ast);
     ts.forEachChild(node, visit);
   }
-  visit(ast); assert.ok(button, 'offline switch in actual GlobalSettings');
-  const js = ts.transpileModule(`const result = (${button});`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+  visit(ast); assert.ok(row, 'offline switch in actual GlobalSettings');
+  const js = ts.transpileModule(`const result = (${row});`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
   const notify = { settings: { offline: true }, change(patch) { Object.assign(this.settings, patch); } };
-  const render = () => new Function('React', 'notify', js + '; return result;')({ createElement: (type, props, ...children) => ({ type, props, children }) }, notify);
-  assert.equal(render().props.role, 'switch'); assert.equal(render().props['aria-checked'], true);
-  render().props.onClick(); assert.equal(render().props['aria-checked'], false); assert.deepEqual(render().children, ['已关闭']);
-  render().props.onClick(); assert.equal(render().props['aria-checked'], true);
-  assert.ok(source.indexOf('电脑离线时提醒') > source.indexOf('<h3>通知</h3>'));
+  const render = () => new Function('React', 'SwitchRow', 'notify', js + '; return result;')({ createElement: (type, props, ...children) => ({ type, props, children }) }, 'switch-row', notify);
+  assert.equal(render().type, 'switch-row'); assert.equal(render().props.checked, true);
+  render().props.onChange(); assert.equal(render().props.checked, false);
+  render().props.onChange(); assert.equal(render().props.checked, true);
+  assert.ok(source.indexOf('电脑离线时提醒') > source.indexOf('view === "notify"'));
 });
 
 test('F5 stays on F1 SSE and notification navigation, with system network and lifecycle guards', async () => {

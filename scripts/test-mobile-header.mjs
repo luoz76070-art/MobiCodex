@@ -9,7 +9,7 @@ import { build } from 'esbuild';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'header-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: "export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader.tsx'; export * from './apps/mobile/src/shared/pullRefresh.ts'; export { AgentIcon } from './apps/mobile/src/features/agents/AgentIcon.tsx'; export { PullToRefresh } from './apps/mobile/src/shared/PullToRefresh.tsx'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader.tsx'; export * from './apps/mobile/src/shared/pullRefresh.ts'; export { MoreSheet } from './apps/mobile/src/shared/WorkspaceHeader.tsx'; export { AgentIcon } from './apps/mobile/src/features/agents/AgentIcon.tsx'; export { PullToRefresh } from './apps/mobile/src/shared/PullToRefresh.tsx'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'header.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')],
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'header.cjs'));
@@ -37,7 +37,7 @@ test('each Agent has its own neutral icon; unknown falls back to a robot', () =>
   assert.equal(new Set(classes).size, 5, classes.join());
   assert.match(svg('other'), /lucide-bot/); assert.match(svg('codex'), /aria-hidden="true"/);
 });
-test('shared top bar has exactly four controls in the same order for every Agent', () => {
+test('shared top bar has the same three controls in the same order for every Agent', () => {
   for (const agentId of ['codex', 'claude', 'deepseek', 'opencode', 'ccdesk']) {
     const html = m.renderToStaticMarkup(m.createElement(m.WorkspaceHeader, {
       agentId, title: '一个很长的会话名称', subtitle: '同一连接', project: 'weather-app',
@@ -45,13 +45,13 @@ test('shared top bar has exactly four controls in the same order for every Agent
       onLeading() {}, onSwitchAgent() {}, onOpenItems() {}, onOpenSettings() {},
       ...(agentId === 'codex' ? { connection: { label: '已连接', state: 'ok' } } : {}),
     }));
-    assert.equal((html.match(/<button/g) ?? []).length, 4);
+    assert.equal((html.match(/<button/g) ?? []).length, 3);
     const labels = [...html.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map(match => match[1]);
     assert.equal(labels[0], agentId === 'codex' ? '打开线程列表' : '返回 Agent 列表');
-    assert.match(labels[1], /点按切换 Agent/); assert.deepEqual(labels.slice(2), ['事项', '设置']);
-    assert.match(html, /workspace-switch-arrow/); assert.match(html, /class="project-chip">weather-app/);
+    assert.match(labels[1], /点按切换 Agent/); assert.deepEqual(labels.slice(2), ['更多']);
+    assert.match(html, /workspace-switch-arrow/); assert.match(html, /<small>weather-app · 同一连接<\/small>/);
     assert.doesNotMatch(html, /刷新线程|RefreshCcw/);
-    if (agentId === 'codex') assert.match(html, /<strong>[^<]+<\/strong><span class="status-dot ok"/);
+    assert.doesNotMatch(html, /status-dot/, 'a working connection needs no mark');
   }
   assert.match(app, /<WorkspaceHeader agentId="codex"[^]*?onSwitchAgent={onOpenAgents}[^]*?onOpenSettings={onOpenSettings}/);
   assert.match(app, /workspaceProject = workspaceCwd \? projectGroupLabel\(workspaceCwd\)/);
@@ -64,16 +64,16 @@ test('#56 inside a session every Agent opens its list from the top-left button; 
   assert.match(agents, /className=\{`thread-sidebar glass-surface agent-session-drawer/);
   assert.match(agents, /loadAgents\(\)}>\n\s*\{sessionList\(\)\}\n\s*<\/PullToRefresh>/);
 });
-test('the Agent picker retains the same four slots, without a redundant switch button', () => {
-  const html = m.renderToStaticMarkup(m.createElement(m.WorkspaceHeader, { agentId: '', title: '选择 Agent', subtitle: '同一连接',
-    leading: 'none', leadingLabel: '', onLeading() {}, onOpenItems() {}, onOpenSettings() {} }));
-  assert.equal((html.match(/<button/g) ?? []).length, 2);
-  assert.doesNotMatch(html, /返回 Codex|lucide-chevron-left/);
-  assert.match(html, /workspace-switch static/); assert.doesNotMatch(html, /workspace-switch-arrow/);
+test('#84 a broken connection is marked, and 更多 holds 事项, 切换 Agent, 设置 and what the session can do', () => {
+  const props = { agentId: 'codex', title: '会话', subtitle: 'Codex', leading: 'menu', leadingLabel: '打开线程列表', onLeading() {}, onOpenItems() {}, onOpenSettings() {} };
+  assert.match(m.renderToStaticMarkup(m.createElement(m.WorkspaceHeader, { ...props, connection: { label: '连不上', state: 'error' } })), /status-dot error/);
+  const sheet = extra => m.renderToStaticMarkup(m.createElement(m.MoreSheet, { close() {}, onOpenItems() {}, onOpenSettings() {}, ...extra }));
+  assert.deepEqual([...sheet({ onSwitchAgent() {} }).matchAll(/<\/svg>([^<]+)<\/button>/g)].map(match => match[1]), ['事项', '切换 Agent', '设置']);
+  assert.doesNotMatch(sheet({}), /切换 Agent|会话能力/); assert.match(sheet({ about: '说明' }), /会话能力与同步范围<\/summary>说明/);
 });
 test('shared narrow header reserves action widths and truncates the title without Agent branches', async () => {
   const css = await fs.readFile('apps/mobile/src/styles.css', 'utf8');
-  assert.match(css, /\.workspace-header \{[^}]*grid-template-columns: 44px minmax\(0, 1fr\) 44px 44px/);
+  assert.match(css, /\.workspace-header \{[^}]*grid-template-columns: 44px minmax\(0, 1fr\) 44px;/);
   assert.match(css, /\.workspace-header > \.icon-button \{[^}]*width: 44px; height: 44px/);
   assert.match(css, /\.workspace-name strong \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
   assert.doesNotMatch(css, /\.agent-workspace \.topbar|\[data-agent[^}]*workspace-header/);

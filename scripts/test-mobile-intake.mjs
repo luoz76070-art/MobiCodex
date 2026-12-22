@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { voiceInputDriver } from './helpers/voice-input-driver.mjs';
+import { inlineParts, pageParts } from './helpers/page-parts.mjs';
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-intake-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -187,8 +188,8 @@ function componentDriver(source, name, ports, initialProps) {
   };
   const useMemo = (fn, deps) => { const i = cursor++; if (!slots[i] || deps.some((v, j) => v !== slots[i].deps[j])) slots[i] = { value: fn(), deps }; return slots[i].value; };
   const useEffect = (fn, deps) => { const i = cursor++, old = slots[i]; if (!old || deps.some((v, j) => v !== old.deps[j])) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: fn() }; }); };
-  const h = (type, props, ...children) => ({ type, props: { ...props, children } });
-  const defaults = { useRef, useState, useMemo, useEffect,
+  const h = inlineParts((type, props, ...children) => ({ type, props: { ...props, children } }));
+  const defaults = { ...pageParts(h), ImagePlus: 'icon', Trash2: 'icon', X: 'icon', workItemTabs: [{ state: 'todo', label: '待处理' }], useRef, useState, useMemo, useEffect,
     useBackLayer: (open, close) => useEffect(() => {
       if (!open) return;
       const handler = event => { event.preventDefault(); close(); };
@@ -208,7 +209,7 @@ function componentDriver(source, name, ports, initialProps) {
     return tree;
   }
   const driver = { render, props, text: () => text(render()), nodes: () => nodes(render()),
-    button(label) { return nodes(render()).find(node => node.type === 'button' && text(node) === label); },
+    button(label) { return nodes(render()).find(node => node.type === 'button' && (node.props['aria-label'] ?? text(node)) === label); },
     click(label) { const button = driver.button(label); assert.ok(button && !button.props.disabled, label); button.props.onClick({}); render(); },
     back() { const event = new Event('product-back', { cancelable: true }); handlers.get('product-back')?.(event); return event; },
     stop() { for (const slot of slots) slot?.cleanup?.(); },
@@ -252,16 +253,17 @@ function captureDriver(initialDraft, extra = {}, failFirst = false) {
 test('CapturePanel initialDraft applies once per key, only for new items, retaining File objects', async t => {
   const file = new File(['image'], 'one.png', { type: 'image/png' }), initialDraft = { key: 'capture-key', detail: '分享说明', files: [file] };
   const driver = captureDriver(initialDraft); t.after(() => driver.stop());
+  const photos = target => target.nodes().filter(node => node.props.file).map(node => node.props.file);
   const detail = () => driver.nodes().find(node => node.props['aria-label'] === '事项说明').props.value;
-  assert.equal(detail(), '分享说明'); assert.equal(driver.text().split('one.png').length - 1, 1);
+  assert.equal(detail(), '分享说明'); assert.deepEqual(photos(driver), [file]);
   driver.render({ initialDraft: { ...initialDraft }, open: false }); driver.render({ open: true });
-  assert.equal(detail(), '分享说明'); assert.equal(driver.text().split('one.png').length - 1, 1);
+  assert.equal(detail(), '分享说明'); assert.deepEqual(photos(driver), [file]);
   driver.render({ initialDraft: { ...initialDraft, key: 'another-key', detail: '第二份', files: [] } });
   assert.equal(detail(), '分享说明\n\n第二份');
   const editing = captureDriver(initialDraft, { itemUid: 'saved' }); t.after(() => editing.stop());
   await tick(); editing.render();
   assert.equal(editing.nodes().find(node => node.props['aria-label'] === '事项说明').props.value, '已有说明');
-  assert.doesNotMatch(editing.text(), /one.png/);
+  assert.deepEqual(photos(editing), []);
 });
 
 test('text-only shares use the existing manual work item API, with stable IDs on uncertain retry and readback', async t => {
@@ -375,8 +377,8 @@ test('ShareSheet offers the inbox before capture with an optional request; image
   const render = (extra = {}, props = { onInbox: async () => {} }) => m.renderToStaticMarkup(m.createElement(m.ShareSheet, { payload: payload(extra), currentTitle: null, onChoose() {}, onCancel() {}, ...props }));
   const html = render();
   assert.ok(html.indexOf('存进收件箱') > 0 && html.indexOf('存进收件箱') < html.indexOf('存成事项卡'));
-  assert.match(html, /附一句要求（可选）/); assert.match(html, /placeholder="比如：照这个给我的课加一节"/);
-  assert.match(html, /class="action-button">存进收件箱/); assert.doesNotMatch(html, /收件箱只收文字和链接|图片不会存进收件箱/);
+  assert.match(html, /附一句要求（可选）/); assert.match(html, /placeholder="附一句要求，比如：照这个加一节（可不填）"/);
+  assert.match(html, /class="page-button wide">存进收件箱/); assert.doesNotMatch(html, /收件箱只收文字和链接|图片不会存进收件箱/);
   const imagesOnly = render({ text: null, subject: null, images: [photo] });
   assert.match(imagesOnly, /disabled="">存进收件箱/); assert.match(imagesOnly, /收件箱只收文字和链接/);
   assert.match(render({ images: [photo] }), /图片不会存进收件箱/);

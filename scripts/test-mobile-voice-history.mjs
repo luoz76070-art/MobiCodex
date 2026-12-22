@@ -11,7 +11,8 @@ test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({ entryPoints: ['apps/mobile/src/features/voice/history.ts'], outfile: path.join(dir, 'history.mjs'), bundle: true, platform: 'node', format: 'esm' });
 const h = await import(pathToFileURL(path.join(dir, 'history.mjs')).href);
 const memory = () => { const map = new Map(); return { getItem: k => map.has(k) ? map.get(k) : null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k), map }; };
-const day = 86_400_000, t0 = Date.parse('2026-11-14T00:00:00Z');
+// removeVoiceHistory prunes against the real clock, so the entries must be recent.
+const day = 86_400_000, t0 = Date.now() - day;
 
 test('defaults: on, 30 days, newest first, text only, capped', () => {
   const s = memory();

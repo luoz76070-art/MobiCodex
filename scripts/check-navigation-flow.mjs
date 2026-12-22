@@ -10,11 +10,11 @@ const claudeSession = syntheticData.sessions.claude[0];
 let server, browser, screen, sequence = 0, passed = 0, skipped = 0;
 const header = () => screen.page.locator('.workspace-header');
 const title = () => header().locator('.workspace-name strong');
-const pickerRow = name => screen.page.locator('.agent-pick-row').filter({ has: screen.page.getByText(name, { exact: true }) });
-const sessionRows = () => screen.page.locator('.agent-session-list .agent-session-row:not(.agent-pick-row)');
+const pickerRow = name => screen.page.locator('.agent-tile').filter({ has: screen.page.getByText(name, { exact: true }) });
+const sessionRows = () => screen.page.locator('.agent-session-list .agent-session-row');
 
 async function currentTitle() {
-  return screen ? title().innerText({ timeout: 1500 }).catch(() => '（顶栏不可用）') : '（页面未启动）';
+  return screen ? title().or(screen.page.locator('.computer-switch strong')).first().innerText({ timeout: 1500 }).catch(() => '（顶栏不可用）') : '（页面未启动）';
 }
 async function screenshot(name) {
   if (!screen || screen.page.isClosed()) return;
@@ -51,22 +51,16 @@ async function assertNavigation(level, agentId, sessionId = null) {
 async function assertHeader(expectedTitle, leading) {
   await screen.page.waitForFunction(value => document.querySelector('.workspace-header .workspace-name strong')?.textContent === value, expectedTitle);
   const labels = await header().getByRole('button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')));
-  if (!leading) assert.deepEqual(labels, ['事项', '设置']);
-  else {
-    assert.equal(labels.length, 4);
-    assert.equal(labels[0], leading);
-    assert.match(labels[1], /点按切换 Agent$/u);
-    assert.deepEqual(labels.slice(2), ['事项', '设置']);
-    assert.equal(await header().locator('.workspace-switch-arrow').count(), 1);
-  }
-  assert.equal(await header().getByRole('button', { name: '事项', exact: true }).isVisible(), true);
-  assert.equal(await header().getByRole('button', { name: '设置', exact: true }).isVisible(), true);
+  assert.equal(labels.length, 3);
+  assert.equal(labels[0], leading);
+  assert.match(labels[1], /点按切换 Agent$/u);
+  assert.equal(labels[2], '更多');
 }
 async function assertPicker() {
   await assertNavigation('picker', null);
-  await assertHeader('选择 Agent', null);
+  await screen.page.locator('.home-header').getByRole('button', { name: '设置', exact: true }).waitFor();
   await pickerRow('Claude Code').waitFor();
-  assert.equal(await header().getByRole('button', { name: /返回/u }).count(), 0);
+  assert.equal(await header().count(), 0, 'the home page has its own header');
 }
 async function assertClaudeList() {
   await assertNavigation('agent', 'claude');
@@ -80,7 +74,7 @@ async function assertClaudeSession() {
   await screen.page.locator('.agent-chat').waitFor();
   await screen.page.getByRole('region', { name: 'Claude Code 权限请求' }).waitFor();
   await screen.page.waitForFunction(() => {
-    const button = [...document.querySelectorAll('.agent-permission button')].find(node => node.textContent === '允许一次');
+    const button = [...document.querySelectorAll('.decision-card button')].find(node => node.textContent === '允许一次');
     return button && !button.disabled;
   });
 }
@@ -110,7 +104,8 @@ try {
     assert.ok(screen.calls.has(`POST /api/agents/claude/sessions/${claudeSession.id}/stream-token`));
   });
   await step('c-会话内全局设置', async () => {
-    await header().getByRole('button', { name: '设置', exact: true }).click();
+    await header().getByRole('button', { name: '更多', exact: true }).click();
+    await screen.page.getByRole('button', { name: '设置', exact: true }).click();
     await screen.page.locator('.settings-sheet.open').waitFor();
     await assertClaudeSession();
   });
@@ -146,11 +141,37 @@ try {
   });
   await step('d-返回会话列表', async () => { await productBack(); await assertClaudeList(); });
   await step('d-返回选择Agent', async () => { await productBack(); await assertPicker(); });
+  // #85: every function is a page; back closes details, then the inner page, then the page.
+  const home = name => screen.page.locator('.home-dock').getByRole('button', { name, exact: true });
+  const dialog = name => screen.page.getByRole('dialog', { name, exact: true });
+  await step('d-收件箱点开一条再逐层返回', async () => {
+    await home('收件箱').click(); await dialog('收件箱').waitFor();
+    await screen.page.getByRole('button', { name: '更多：示例链接', exact: true }).click();
+    await dialog('示例链接').getByRole('button', { name: '删除这条', exact: true }).waitFor();
+    await productBack(); await dialog('示例链接').waitFor({ state: 'detached' }); assert.equal(await dialog('收件箱').count(), 1);
+    await productBack(); await dialog('收件箱').waitFor({ state: 'detached' }); await assertPicker();
+  });
+  await step('d-事项里新建再逐层返回', async () => {
+    await home('事项').click(); await dialog('事项').getByRole('button', { name: '新建事项', exact: true }).click();
+    await dialog('新建事项').waitFor();
+    await productBack(); await dialog('新建事项').waitFor({ state: 'detached' }); assert.equal(await dialog('事项').count(), 1);
+    await productBack(); await dialog('事项').waitFor({ state: 'detached' }); await assertPicker();
+  });
+  await step('d-设置二级页先回设置首页', async () => {
+    const settings = screen.page.locator('.settings-sheet.open');
+    await screen.page.locator('.home-header').getByRole('button', { name: '设置', exact: true }).click();
+    for (const [row, heading] of [[/外观与触感/u, '外观与触感'], [/常用指令/u, '常用指令'], [/Codex 运行策略/u, 'Codex 运行策略'], [/高级/u, '高级'], [/电脑与配对/u, '电脑与配对']]) {
+      await settings.getByRole('button', { name: row }).click();
+      await settings.getByRole('heading', { name: heading, exact: true, level: 1 }).waitFor();
+      await productBack(); await settings.getByRole('heading', { name: '设置', exact: true, level: 1 }).waitFor();
+    }
+    await productBack(); await settings.waitFor({ state: 'detached' }); await assertPicker();
+  });
   await step('d-根页不拦截返回', async () => { await productBack(false); await assertPicker(); });
   await step('e-Codex工作台', async () => {
     await pickerRow('Codex').click();
     await assertNavigation('agent', 'codex');
-    await assertHeader('MobiCodex', '打开线程列表');
+    await assertHeader('Codex', '打开线程列表');
     await screen.page.locator('.codex-shell .thread-sidebar.open').waitFor();
   });
   await step('e-Codex直接返回选择Agent', async () => { await productBack(); await assertPicker(); });

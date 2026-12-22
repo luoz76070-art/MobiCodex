@@ -1,4 +1,5 @@
 import { Fragment, useMemo, type ReactNode } from "react";
+import { CodeBlock } from "./CodeBlock";
 import { MessageImage } from "./MessageImage";
 
 function localFileName(destination: string) {
@@ -194,7 +195,7 @@ function blocks(lines: string[], depth: number, prefix: string): ReactNode[] {
       const code: string[] = [];
       while (++index < lines.length && !/^\s*```/u.test(lines[index])) code.push(lines[index].replace(new RegExp(`^ {0,${indent}}`, "u"), ""));
       index++;
-      result.push(<div className="code-block" key={key}>{language && <small>{language}</small>}<pre><code>{code.join("\n")}</code></pre></div>);
+      result.push(<CodeBlock key={key} language={language} code={code.join("\n")} />);
     } else if (heading) {
       result.push(heading[1].length <= 3 ? <h3 key={key}>{inline(heading[2])}</h3> : <h4 key={key}>{inline(heading[2])}</h4>); index++;
     } else if (rulePattern.test(line)) {

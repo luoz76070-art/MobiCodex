@@ -42,7 +42,7 @@ const settingsSource = await fs.readFile(new URL('../apps/mobile/src/features/vo
 const settingsAst = ts.createSourceFile('VoiceSettings.tsx', settingsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const settingsBody = settingsAst.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(settingsAst)).join('\n').replace('export function VoiceSettings', 'function VoiceSettings');
 const settingsJs = ts.transpileModule(settingsBody, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, jsxFactory: 'h', jsxFragmentFactory: 'Fragment' } }).outputText;
-const settingsFactory = new Function('useState', 'useRef', 'useEffect', 'voiceContextEnabled', 'setVoiceContextEnabled', 'h', 'Fragment', 'DisclosureSummary', 'VoiceHistory', settingsJs + ';return VoiceSettings');
+const settingsFactory = new Function('useState', 'useRef', 'useEffect', 'voiceContextEnabled', 'setVoiceContextEnabled', 'h', 'Fragment', 'PageSwitch', 'VoiceHistory', settingsJs + ';return VoiceSettings');
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function storage() { const data = new Map(); return { data, getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: k => data.delete(k) }; }
@@ -121,16 +121,16 @@ test('voice settings switch toggles the production privacy preference and disclo
   try {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store });
     setVoiceContextEnabled(true);
-    const Settings = settingsFactory(useState, () => ({ current: null }), () => {}, voiceContextEnabled, setVoiceContextEnabled, h, 'fragment', 'summary', 'voice-history');
+    const Settings = settingsFactory(useState, () => ({ current: null }), () => {}, voiceContextEnabled, setVoiceContextEnabled, h, 'fragment', 'page-switch', 'voice-history');
     const render = () => { cursor = 0; return Settings({ endpoint: 'https://synthetic.invalid', token: 'synthetic' }); };
-    const first = render(), toggle = flatten(first).find(node => node.props?.role === 'switch');
-    assert.equal(toggle.props['aria-checked'], true);
+    const first = render(), toggle = flatten(first).find(node => node.type === 'page-switch');
+    assert.equal(toggle.props.checked, true);
     assert.match(JSON.stringify(first), /会发给语音识别服务商/);
-    toggle.props.onClick();
+    toggle.props.onChange();
     assert.equal(voiceContextEnabled(), false); assert.equal(store.getItem('mobileCodexVoiceContextV1'), 'false');
-    const off = flatten(render()).find(node => node.props?.role === 'switch');
-    assert.equal(off.props['aria-checked'], false);
-    off.props.onClick(); assert.equal(voiceContextEnabled(), true);
+    const off = flatten(render()).find(node => node.type === 'page-switch');
+    assert.equal(off.props.checked, false);
+    off.props.onChange(); assert.equal(voiceContextEnabled(), true);
   } finally {
     setVoiceContextEnabled(false);
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous); else delete globalThis.localStorage;

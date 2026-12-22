@@ -222,7 +222,7 @@ async function composerCall(file, environment) {
 test('all six Agent pages render the shared row in the composer position and inherit disabled state', async t => {
   const noop = () => {}, view = () => null;
   for (const id of ['codex', 'claude', 'claude-cli', 'deepseek', 'ccdesk', 'opencode']) for (const disabled of [false, true]) {
-    const env = { draft: '合成草稿', editDraft: noop, sendMessage: noop, interruptActiveTurn: noop, openUploadFiles: noop, canControlSelected: !disabled,
+    const env = { pendingApprovals: [], draft: '合成草稿', editDraft: noop, sendMessage: noop, interruptActiveTurn: noop, openUploadFiles: noop, canControlSelected: !disabled,
       token: 'synthetic', endpoint: '', uploading: false, isLiveTurnActive: false, hasMessageContent: true, submittingMessage: false, sending: false, canSend: true, canInterrupt: false,
       nativeDesktop: false, sessionStatus: null, activeRuntime: {}, isDesktopWatch: false, isDesktopHistoryOnly: false, controlText: '', selected: {}, voiceOpenRequest: 0, workspaceCwd: '', messages: [], scope: 'synthetic', activeThreadKey: 'synthetic', newThreadId: 'new', voiceRecovery: {},
       ComposerSessionStatus: view, VoiceInput: view, Mic: view,
@@ -236,5 +236,5 @@ test('all six Agent pages render the shared row in the composer position and inh
     assert.equal(children[1].type, 'fragment'); assert.equal(children[2].props.className, 'composer');
     f.close();
   }
-  const settings = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8'); assert.match(settings, /settingsOpen && <QuickCommandSettings \/>/);
+  const settings = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8'); assert.match(settings, /view === "commands" && <QuickCommandSettings \/>/);
 });

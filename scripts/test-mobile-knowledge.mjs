@@ -70,8 +70,6 @@ test('the sheet is wired to the Agent picker header and to the back button', asy
   const sheet = await read('apps/mobile/src/features/knowledge/KnowledgeSheet.tsx');
   assert.match(sheet, /useBackLayer\(true, onClose, 220\)/u);
   assert.match(sheet, /useBackLayer\(Boolean\(note\), closeNote, 225\)/u, 'the note closes before the sheet');
-  const header = await read('apps/mobile/src/shared/WorkspaceHeader.tsx');
-  assert.match(header, /aria-label="问知识库"/u);
-  const css = await read('apps/mobile/src/styles.css');
-  assert.match(css, /\.workspace-header\.with-inbox\.with-knowledge \{ grid-template-columns: 44px minmax\(0, 1fr\) repeat\(4, 44px\); \}/u);
+  const picker = await read('apps/mobile/src/features/agents/AgentPicker.tsx');
+  assert.match(picker, /\{onOpenKnowledge && <button type="button" onClick=\{onOpenKnowledge\}>[^]*?问知识库/u);
 });

@@ -13,7 +13,8 @@ async function openScreen(browser, server, name, theme = 'light') {
   const screen = await openSyntheticPage(browser, server, { name, theme, initial: 'codex-session' });
   const { page, calls } = screen;
   await page.getByText('验证完成', { exact: true }).waitFor();
-  await page.locator('.workspace-switch .status-dot.ok').waitFor();
+  // A connected computer shows no status dot (#84).
+  await page.waitForFunction(() => document.querySelector('.workspace-header') && !document.querySelector('.workspace-header .status-dot'));
   await page.waitForFunction(() => [...document.querySelectorAll('.process-toggle')].some(node => node.textContent.includes('执行完成')));
   assert.ok(calls.has(`POST /api/desktop/threads/${threadId}/stream-token`));
   return screen;
@@ -68,17 +69,17 @@ try {
     await assertInFrame(page.locator('.from-user').first());
     await assertInFrame(page.getByText('验证完成', { exact: true }));
     await assertInFrame(page.locator('.code-block').first());
-    assert.equal(await page.locator('.project-chip').first().innerText(), 'weather-app');
+    assert.match(await page.locator('.workspace-header').innerText(), /weather-app/u);
     await capture(screen, server);
     await screen.context.close();
   }
   const picker = await openScreen(browser, server, 'agent-picker.jpg');
   await picker.page.getByRole('button', { name: /点按切换 Agent/u }).click();
-  await picker.page.getByText('选择 Agent', { exact: true }).waitFor();
-  await picker.page.waitForFunction(() => document.querySelectorAll('.agent-pick-status.online').length === 4);
+  await picker.page.locator('.home-header').waitFor();
+  await picker.page.waitForFunction(() => [...document.querySelectorAll('.agent-tile-status')].filter(node => /\d+ 个会话/u.test(node.textContent)).length === 4);
   for (const label of ['Codex', 'Claude Code', 'DeepSeek', 'CC Desk']) {
-    const row = picker.page.locator('.agent-pick-row').filter({ has: picker.page.getByText(label, { exact: true }) });
-    assert.match(await row.innerText(), /\d+ 个会话.*最近活动/u);
+    const row = picker.page.locator('.agent-tile').filter({ has: picker.page.getByText(label, { exact: true }) });
+    assert.match(await row.innerText(), /\d+ 个会话/u);
     await assertInFrame(row);
   }
   await capture(picker, server);
@@ -101,7 +102,7 @@ try {
     status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: listSessions, cursor: null }),
   }));
   await list.page.getByRole('button', { name: /点按切换 Agent/u }).click();
-  await list.page.locator('.agent-pick-row').filter({ has: list.page.getByText('CC Desk', { exact: true }) }).click();
+  await list.page.locator('.agent-tile').filter({ has: list.page.getByText('CC Desk', { exact: true }) }).click();
   const rows = list.page.locator('.agent-session-list .agent-session-row');
   await rows.nth(listSessions.length - 1).waitFor({ state: 'attached' });
   const visibleRows = await rows.evaluateAll(nodes => nodes.filter(node => {
@@ -114,7 +115,7 @@ try {
 
   const permissions = await openScreen(browser, server, 'approval.jpg');
   await permissions.page.getByRole('button', { name: /点按切换 Agent/u }).click();
-  await permissions.page.locator('.agent-pick-row').filter({ has: permissions.page.getByText('Claude Code', { exact: true }) }).click();
+  await permissions.page.locator('.agent-tile').filter({ has: permissions.page.getByText('Claude Code', { exact: true }) }).click();
   await permissions.page.getByRole('button', { name: /检查天气卡片测试/u }).click();
   const card = permissions.page.getByRole('region', { name: 'Claude Code 权限请求' });
   await card.waitFor();
@@ -127,6 +128,7 @@ try {
   await permissions.context.close();
 
   const items = await openScreen(browser, server, 'work-items.jpg');
+  await items.page.getByRole('button', { name: '更多', exact: true }).click();
   await items.page.getByRole('button', { name: '事项', exact: true }).click();
   await items.page.getByRole('dialog', { name: '事项', exact: true }).waitFor();
   // The actual app has status tabs rather than a combined list. Keep that UI:
@@ -139,7 +141,7 @@ try {
     await items.page.getByRole('button', { name: new RegExp(title, 'u') }).waitFor();
   }
   assert.equal(await items.page.locator('.work-items-row').count(), 2);
-  assert.equal(await items.page.locator('.work-items-scrim').evaluate(element => getComputedStyle(element).position), 'fixed', 'Work items must open as an overlay');
+  assert.equal(await items.page.locator('.work-items-page').evaluate(element => getComputedStyle(element).position), 'fixed', 'Work items must open as a full page');
   await assertInFrame(items.page.getByRole('dialog', { name: '事项', exact: true }));
   assert.ok(items.calls.has('POST /api/work-items/stream-token'));
   await capture(items, server);

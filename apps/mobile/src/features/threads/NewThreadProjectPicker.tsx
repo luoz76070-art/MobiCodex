@@ -41,7 +41,7 @@ export function NewThreadProjectPicker({ endpoint, token, initialCwd, notice, on
     if (event.shiftKey && (document.activeElement === first || document.activeElement === sheet.current)) { event.preventDefault(); last?.focus(); }
     else if (!event.shiftKey && (document.activeElement === last || document.activeElement === sheet.current)) { event.preventDefault(); first?.focus(); }
   }}>
-    <section className="voice-sheet intake-sheet" ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-label="选择新会话项目">
+    <section className="voice-sheet page-sheet" ref={sheet} tabIndex={-1} role="dialog" aria-modal="true" aria-label="选择新会话项目">
       <header><strong>在哪个项目里新建？</strong></header>
       {notice && <p role="alert">{notice}</p>}
       {loading && <p role="status">正在读取电脑上的项目…</p>}
@@ -55,9 +55,9 @@ export function NewThreadProjectPicker({ endpoint, token, initialCwd, notice, on
       </div>}
       {!loading && !error && projects.length === 0 && <p>电脑上没有可用项目，请先在电脑上打开项目后重试。</p>}
       {error && <p role="alert">{error}</p>}
-      <div className="intake-actions">
-        {(error || (!loading && !projects.length)) && <button type="button" onClick={() => setRetry(value => value + 1)}>重新读取项目</button>}
-        <button type="button" onClick={onCancel}>取消</button>
+      <div className="page-sheet-actions">
+        {(error || (!loading && !projects.length)) && <button type="button" className="page-button wide" onClick={() => setRetry(value => value + 1)}>重新读取项目</button>}
+        <button type="button" className="page-button quiet wide" onClick={onCancel}>取消</button>
       </div>
     </section>
   </div>;

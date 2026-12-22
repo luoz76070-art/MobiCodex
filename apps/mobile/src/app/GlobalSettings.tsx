@@ -1,14 +1,16 @@
 import { openFeedback } from '../features/feedback/model';
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Activity, AlertCircle, Bell, CheckCircle2, Clipboard, Copy, Download, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Monitor, Moon, RefreshCcw, Server, Sparkles, Sun, Terminal, Wifi, X } from "lucide-react";
+import { Activity, AlertCircle, Bell, CheckCircle2, Clipboard, Copy, Download, ExternalLink, Eye, EyeOff, KeyRound, Loader2, MessageSquare, Mic, Monitor, Palette, Plus, RefreshCcw, Server, SlidersHorizontal, Trash2, Wifi, Wrench, Zap } from "lucide-react";
 import type { ApprovalPolicy, ConnectionProfile, DiagnosticStep, RelayStatus, SandboxMode, SplitMode, ThemeMode } from "./types";
 import { appVersionLabel } from "./config";
 import { ConnectionCard } from "../features/connection/ConnectionCard";
 import { PairingPanel } from "../features/connection/PairingPanel";
 import { VoiceSettings } from "../features/voice/VoiceSettings";
 import { QuickCommandSettings } from "../features/quickCommands/QuickCommandSettings";
+import { useBackLayer } from "../shared/BackLayers";
 import { DisclosureSummary } from "../shared/DisclosureSummary";
+import { Page, PageCard, PageRow, PageSwitch } from "../shared/Page";
 import { hapticsEnabled, setHapticsEnabled } from "../shared/haptics";
 import { useNotifySettings } from "../features/notify/attention";
 import { productOpenUpdates } from "../features/product/host";
@@ -31,6 +33,15 @@ export type CodexSettingsTools = {
   refreshThreads: () => void;
 };
 
+type SettingsView = "home" | "computer" | "notify" | "look" | "voice" | "commands" | "codex" | "advanced";
+const viewTitles: Record<SettingsView, string> = { home: "设置", computer: "电脑与配对", notify: "通知", look: "外观与触感", voice: "语音输入", commands: "常用指令", codex: "Codex 运行策略", advanced: "高级" };
+const themeLabels: Record<ThemeMode, string> = { system: "跟随系统", light: "浅色", dark: "深色" };
+
+function SwitchRow({ title, note, checked, onChange }: { title: string; note?: string; checked: boolean; onChange: () => void }) {
+  return <PageRow trailing={<PageSwitch label={title} checked={checked} onChange={onChange} />}><span>{title}</span>{note && <small>{note}</small>}</PageRow>;
+}
+
+/** Settings home lists what can be set and its current value; each row opens its own page. */
 export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose, preferences, codex }: {
   manager: ConnectionProfiles; addingComputer: boolean; settingsOpen: boolean; onClose: () => void;
   preferences: CodexPreferences; codex: CodexSettingsTools | null;
@@ -58,7 +69,12 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
   const [diagnosticText, setDiagnosticText] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [copied, setCopied] = useState("");
-  const [status, setStatus] = useState("连接设置");
+  const [status, setStatus] = useState("");
+  const [view, setView] = useState<SettingsView>("home"), [reachable, setReachable] = useState<boolean | null>(null);
+  const showHome = () => setView("home");
+  useBackLayer(settingsOpen && view !== "home", showHome, 55);
+  // Adding or first pairing a computer goes straight to its page; the next opening starts at the top again.
+  useEffect(() => { setView(settingsOpen && (addingComputer || !token) ? "computer" : "home"); }, [settingsOpen, addingComputer, token]);
   const [connectionState, setConnectionState] = useState<"idle" | "testing" | "ok" | "error">("idle");
   const [relayStatus, setRelayStatus] = useState<RelayStatus | null>(null);
   const notify = useNotifySettings();
@@ -76,10 +92,10 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
   async function refreshRelayStatus(): Promise<RelayStatus> {
     try {
       const data = await apiGet<RelayStatus>(buildUrl(endpoint, "/api/status"), token);
-      if (!abortRef.current.signal.aborted) setRelayStatus(data);
+      if (!abortRef.current.signal.aborted) { setRelayStatus(data); setReachable(true); }
       return data;
     } catch (error) {
-      if (!abortRef.current.signal.aborted) setStatus(toFriendlyFetchError(error));
+      if (!abortRef.current.signal.aborted) { setReachable(false); setStatus(toFriendlyFetchError(error)); }
       throw error;
     }
   }
@@ -184,28 +200,95 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
       setStatus(`复制失败：${toFriendlyFetchError(error)}`);
     }
   }
+  const failed = /失败|无法|拒绝|超时|请等待/.test(status);
+  const statusNote = status && <p className={`page-note${failed ? " error" : ""}`} role="status" data-feedback-error={connectionState === "error" || failed ? true : undefined}>{status}</p>;
+  const computerState = !token ? "还没有配对" : reachable === null ? "正在连接…" : reachable ? "在线" : "连不上";
+  const notifyOn = notify.permission === "granted" && (notify.settings.finished || notify.settings.approvals || notify.settings.offline);
   return createPortal(<>
       <div className={`settings-scrim ${settingsOpen ? "show" : ""}`} onClick={() => onClose()} />
 
-      <aside className={`settings-sheet glass-surface ${settingsOpen ? "open" : ""}`} aria-label="设置">
-        <div className="settings-heading">
-          <div>
-            <h2>设置</h2>
-            <p data-feedback-error={connectionState === "error" || /失败|无法|拒绝|超时|请等待/.test(status) ? true : undefined}>{status}</p>
-          </div>
-          <button className="icon-button" onClick={() => onClose()} aria-label="关闭设置">
-            <X size={18} />
-          </button>
-        </div>
+      <aside className={`settings-sheet ${settingsOpen ? "open" : ""}`} aria-label="设置">
+        <Page title={viewTitles[view]} onBack={view === "home" ? onClose : showHome}>
+          {view === "home" && <>
+            <PageCard><PageRow className="settings-computer" icon={<Monitor size={22} />} onClick={() => setView("computer")}>
+              <strong>{profileDisplayName(connection)}</strong><small className={`computer-state${reachable && token ? " online" : ""}`}>{computerState} · 电脑与配对</small></PageRow></PageCard>
+            <PageCard>
+              {notify.available && <PageRow icon={<Bell size={20} />} trailing={notifyOn ? "已开启" : "已关闭"} onClick={() => setView("notify")}>通知</PageRow>}
+              <PageRow icon={<Palette size={20} />} trailing={themeLabels[theme]} onClick={() => setView("look")}>外观与触感</PageRow>
+              <PageRow icon={<Mic size={20} />} onClick={() => setView("voice")}>语音输入</PageRow>
+              <PageRow icon={<Zap size={20} />} onClick={() => setView("commands")}>常用指令</PageRow>
+              <PageRow icon={<SlidersHorizontal size={20} />} trailing={approvalPolicy === "never" ? "直接执行" : "需要时问我"} onClick={() => setView("codex")}>Codex 运行策略</PageRow>
+            </PageCard>
+            <PageCard>
+              <PageRow icon={<MessageSquare size={20} />} onClick={() => openFeedback()}>反馈问题</PageRow>
+              <PageRow icon={<Download size={20} />} trailing={appVersionLabel} onClick={() => window.dispatchEvent(new Event(productOpenUpdates))}>版本与更新</PageRow>
+            </PageCard>
+            <PageCard><PageRow icon={<Wrench size={20} />} trailing="手动连接、诊断" onClick={() => setView("advanced")}>高级</PageRow></PageCard>
+          </>}
 
-        <ConnectionCard endpoint={endpoint} token={token} name={profileDisplayName(connection)} onCheck={data => manager.recordComputer(connection, data)} connectionState={connectionState} open={settingsOpen} />
-        <PairingPanel endpoint={endpoint} token={token} adding={settingsOpen && addingComputer}
-          onPaired={async (address, credential) => { await manager.applyPairedConnection(address, credential, addingComputer); }} />
-        {settingsOpen && <section className="settings-section"><VoiceSettings endpoint={endpoint} token={token} /></section>}
-        {settingsOpen && <QuickCommandSettings />}
-        <section className="settings-section"><details className="settings-disclosure advanced-settings"><DisclosureSummary>高级</DisclosureSummary>
-          <p className="setting-description">手动填写电脑地址和访问令牌、检查连接、导出诊断。配对成功后一般不需要改。实时会话、桌面控制和会话显示诊断仅 Codex 可用。</p>
-          <div className="settings-subsection">
+          {/* Pairing keeps its text and result while another page is shown. */}
+          <div className="settings-view" hidden={view !== "computer"}>
+            {view === "computer" && statusNote}
+            <ConnectionCard endpoint={endpoint} token={token} name={profileDisplayName(connection)} onCheck={data => manager.recordComputer(connection, data)} connectionState={connectionState} open={settingsOpen} />
+            <PairingPanel endpoint={endpoint} token={token} adding={settingsOpen && addingComputer}
+              onPaired={async (address, credential) => { await manager.applyPairedConnection(address, credential, addingComputer); }} />
+          </div>
+
+          {view === "voice" && <section className="settings-section"><VoiceSettings endpoint={endpoint} token={token} /></section>}
+          {view === "commands" && <QuickCommandSettings />}
+
+          {view === "look" && <>
+            <div className="look-preview" aria-hidden="true"><p className="look-question">字号这样合适吗？</p><p>合适。这里会跟着下面的设置变。</p></div>
+            <div className="page-group-title"><h2>主题</h2></div>
+            <div className="segmented" role="radiogroup" aria-label="主题">{(Object.keys(themeLabels) as ThemeMode[]).map(value => <button type="button" key={value} role="radio" aria-checked={theme === value}
+              className={theme === value ? "active" : ""} onClick={() => setTheme(value)}><span>{themeLabels[value]}</span></button>)}</div>
+            <div className="page-group-title"><h2>聊天字号</h2></div>
+            <div className="segmented four" role="radiogroup" aria-label="聊天字号">{chatFontScales.map(option => <button type="button" key={option.value} role="radio" aria-checked={display.chatFontScale === option.value}
+              className={display.chatFontScale === option.value ? "active" : ""} onClick={() => changeDisplay({ chatFontScale: option.value })}><span>{option.label}</span></button>)}</div>
+            <PageCard>
+              {cachedSystemPalette() && <SwitchRow title="跟随系统取色" note="打开后，颜色跟着手机壁纸变" checked={display.dynamicColor} onChange={() => changeDisplay({ dynamicColor: !display.dynamicColor })} />}
+              <SwitchRow title="发送和审批时轻微震动" checked={haptics} onChange={() => { setHapticsEnabled(!haptics); setHaptics(!haptics); }} />
+            </PageCard>
+            <div className="page-group-title"><h2>会话里显示</h2></div>
+            <PageCard>
+              <SwitchRow title="工具卡片" note="执行过的命令和改过的文件" checked={display.showToolCards} onChange={() => changeDisplay({ showToolCards: !display.showToolCards })} />
+              <SwitchRow title="工具结果摘要" note="每一步的输出开头几行" checked={display.showToolResultSummary} onChange={() => changeDisplay({ showToolResultSummary: !display.showToolResultSummary })} />
+            </PageCard>
+          </>}
+
+          {view === "notify" && <>
+            <p className="page-note">手机上发出的任务完成、失败或需要审批时提醒你。只在有任务运行时保持连接，结束后自动断开。</p>
+            {notify.permission && notify.permission !== "granted" && <button type="button" className="page-button wide" onClick={() => void notify.allow()}><Bell size={18} aria-hidden="true" />{notify.permission === "denied" ? "通知被系统关掉了，去打开" : "允许通知"}</button>}
+            <PageCard>
+              <SwitchRow title="任务完成时通知" checked={notify.settings.finished} onChange={() => notify.change({ finished: !notify.settings.finished })} />
+              {notify.alertHint && <PageRow onClick={() => void notify.openAlertSettings()}><span>{notify.alertHint === "off" ? "去打开弹出和震动" : "检查“任务完成”通知设置"}</span>
+                <small>{notify.alertHint === "off" ? "系统关掉了“任务完成”通知的弹出或震动，任务完成时不会在屏幕上方弹出。" : "任务完成时在屏幕上方弹出并震动。有的手机还要在系统里单独打开“悬浮通知”（或“横幅”）和震动。"}</small></PageRow>}
+              <SwitchRow title="需要审批时通知" checked={notify.settings.approvals} onChange={() => notify.change({ approvals: !notify.settings.approvals })} />
+              <SwitchRow title="电脑离线时提醒" checked={notify.settings.offline} onChange={() => notify.change({ offline: !notify.settings.offline })} />
+            </PageCard>
+            <p className="page-note">离线提醒仅在等待任务结果的通知服务运行时检查。手机有网络、电脑网关连续两分钟不可达才提醒；重新连上会自动撤掉提醒。手机没网时只显示静默状态。</p>
+          </>}
+
+          {view === "codex" && <>
+            <p className="page-note">只影响从手机发起的 Codex 任务。默认直接执行、只改工程里的文件。</p>
+            <div className="page-group-title"><h2>执行前要不要问我</h2></div>
+            <div className="segmented two" role="radiogroup" aria-label="执行前要不要问我">
+              <button type="button" role="radio" aria-checked={approvalPolicy === "never"} className={approvalPolicy === "never" ? "active" : ""} onClick={() => setApprovalPolicy("never")}><span>直接执行</span></button>
+              <button type="button" role="radio" aria-checked={approvalPolicy === "on-request"} className={approvalPolicy === "on-request" ? "active" : ""} onClick={() => setApprovalPolicy("on-request")}><span>需要时问我</span></button>
+            </div>
+            <div className="page-group-title"><h2>能改哪些文件</h2></div>
+            <div className="segmented" role="radiogroup" aria-label="能改哪些文件">
+              <button type="button" role="radio" aria-checked={sandboxMode === "read-only"} className={sandboxMode === "read-only" ? "active" : ""} onClick={() => setSandboxMode("read-only")}><span>只读</span></button>
+              <button type="button" role="radio" aria-checked={sandboxMode === "workspace-write"} className={sandboxMode === "workspace-write" ? "active" : ""} onClick={() => setSandboxMode("workspace-write")}><span>工程内</span></button>
+              <button type="button" role="radio" aria-checked={sandboxMode === "danger-full-access"} className={sandboxMode === "danger-full-access" ? "active" : ""} onClick={() => setSandboxMode("danger-full-access")}><span>不限</span></button>
+            </div>
+            <p className="page-note">“需要时问我”：Codex 要做超出权限的操作时，先在手机上请你审批。“不限”：可以改电脑上任何位置的文件，谨慎使用。</p>
+          </>}
+
+          {view === "advanced" && <>
+            <p className="page-note">手动填写电脑地址和访问令牌、检查连接、导出诊断。配对成功后一般不需要改。实时会话、桌面控制和会话显示诊断仅 Codex 可用。</p>
+            {statusNote}
+          <section className="settings-section">
           <h3>手动连接</h3>
           <div className="profile-row">
             <label className="input-field">
@@ -220,10 +303,10 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
             </label>
             <button type="button" className="text-action" onClick={() => setRename(connection.customName ?? "")}>改名</button>
             <button className="icon-button" onClick={() => void changeProfile(manager.addConnectionProfile(), "已新建连接档案")} aria-label="新增连接档案">
-              <Sparkles size={17} />
+              <Plus size={18} />
             </button>
             <button className="icon-button" onClick={() => void changeProfile(manager.deleteConnectionProfile(), "连接档案已删除")} aria-label="删除连接档案">
-              <X size={17} />
+              <Trash2 size={17} />
             </button>
           </div>
           {rename !== null && <form className="profile-rename" onSubmit={event => {
@@ -271,8 +354,30 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
               <span>保存档案</span>
             </button>
           </div>
-        </div>
-        <div className="settings-subsection">
+        </section>
+        {(diagnostics.length > 0 || diagnosticText) && (
+          <section className={`diagnostics ${connectionState}`}>
+            <div className="diagnostics-heading">
+              <span>
+                {connectionState === "ok" ? <CheckCircle2 size={16} /> : connectionState === "error" ? <AlertCircle size={16} /> : <Activity size={16} />}
+                {connectionState === "ok" ? "连接可用" : connectionState === "testing" ? "正在检测" : "连接诊断"}
+              </span>
+              <button className="text-button" onClick={() => copyText(diagnosticText, "diagnostics")}>
+                <Clipboard size={15} />
+                <span>{copied === "diagnostics" ? "已复制" : "复制"}</span>
+              </button>
+            </div>
+            <div className="diagnostic-list">
+              {diagnostics.map((step) => (
+                <div key={step.name} className={`diagnostic-step ${step.ok ? "ok" : "fail"}`}>
+                  <strong>{step.name}</strong>
+                  <span>{step.detail}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+          <section className="settings-section">
           <h3>电脑状态</h3>
           <div className="status-grid">
             <span>电脑</span>
@@ -296,8 +401,8 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
               </button>
             )}
           </div>
-        </div>
-          <div className="settings-subsection"><details className="settings-disclosure"><DisclosureSummary>会话显示诊断（仅 Codex）</DisclosureSummary>
+        </section>
+          <section className="settings-section"><details className="settings-disclosure"><DisclosureSummary>会话显示诊断（仅 Codex）</DisclosureSummary>
           <p className="update-note">出现显示或连接问题时，可复制不超过 2 KB 的摘要。详细报告单独保存为文件，最多 64 KB。仅含版本、身份指纹、数量及连接状态，不含正文、附件路径或密钥。</p>
           <div className="settings-actions"><button className="action-button" disabled={!codex?.available || codex.busy} onClick={() => void codex?.exportDiagnostics("copy")}>
             {codex?.busy ? <Loader2 size={16} className="spin" /> : <Copy size={16} />}
@@ -305,100 +410,9 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
           </button>
           <button className="action-button" disabled={!codex?.available || codex.busy} onClick={() => void codex?.exportDiagnostics("file")}><Download size={16} /><span>保存详细报告</span></button></div>
           {codex?.message && <p className="update-note" role="status">{codex.message}</p>}
-        </details></div>
         </details></section>
-        <section className="settings-section"><button type="button" className="action-button" onClick={() => openFeedback()}>反馈问题</button></section>
-        <section className="settings-section"><h3>应用版本</h3><p>{appVersionLabel}</p><button className="action-button" onClick={() => window.dispatchEvent(new Event(productOpenUpdates))}><Download size={18} /><span>应用更新</span></button></section>
-
-        <section className="settings-section">
-          <h3>外观与触感</h3>
-          <div className="segmented">
-            <button className={theme === "system" ? "active" : ""} onClick={() => setTheme("system")}>
-              <Monitor size={15} />
-              <span>系统</span>
-            </button>
-            <button className={theme === "light" ? "active" : ""} onClick={() => setTheme("light")}>
-              <Sun size={15} />
-              <span>浅色</span>
-            </button>
-            <button className={theme === "dark" ? "active" : ""} onClick={() => setTheme("dark")}>
-              <Moon size={15} />
-              <span>深色</span>
-            </button>
-          </div>
-          <>
-            {cachedSystemPalette() && <label className="haptics-setting">跟随系统取色
-              <button type="button" className="action-button" role="switch" aria-label="跟随系统取色" aria-checked={display.dynamicColor} onClick={() => changeDisplay({ dynamicColor: !display.dynamicColor })}>{display.dynamicColor ? "已开启" : "已关闭"}</button>
-            </label>}
-            <div className="display-setting"><span>聊天字号</span><div className="segmented four" role="radiogroup" aria-label="聊天字号">{chatFontScales.map(option => <button key={option.value} role="radio" aria-checked={display.chatFontScale === option.value} className={display.chatFontScale === option.value ? "active" : ""} onClick={() => changeDisplay({ chatFontScale: option.value })}><span>{option.label}</span></button>)}</div></div>
-            <label className="haptics-setting">显示工具卡片
-              <button type="button" className="action-button" role="switch" aria-label="显示工具卡片" aria-checked={display.showToolCards} onClick={() => changeDisplay({ showToolCards: !display.showToolCards })}>{display.showToolCards ? "已开启" : "已关闭"}</button>
-            </label>
-            <label className="haptics-setting">显示工具结果摘要
-              <button type="button" className="action-button" role="switch" aria-label="显示工具结果摘要" aria-checked={display.showToolResultSummary} onClick={() => changeDisplay({ showToolResultSummary: !display.showToolResultSummary })}>{display.showToolResultSummary ? "已开启" : "已关闭"}</button>
-            </label>
-          </>
-          <label className="haptics-setting">发送和审批时轻微震动
-            <button type="button" className="action-button" role="switch" aria-label="发送和审批时轻微震动" aria-checked={haptics}
-              onClick={() => { setHapticsEnabled(!haptics); setHaptics(!haptics); }}>{haptics ? "已开启" : "已关闭"}</button>
-          </label>
-        </section>
-
-        {notify.available && <section className="settings-section">
-          <h3>通知</h3>
-          <p className="update-note">手机上发出的任务完成、失败或需要审批时提醒你。只在有任务运行时保持连接，结束后自动断开。</p>
-          {notify.permission && notify.permission !== "granted" && <button className="action-button" onClick={() => void notify.allow()}><Bell size={16} /><span>{notify.permission === "denied" ? "通知被系统关掉了，去打开" : "允许通知"}</span></button>}
-          <label className="haptics-setting">任务完成时通知
-            <button type="button" className="action-button" role="switch" aria-label="任务完成时通知" aria-checked={notify.settings.finished} onClick={() => notify.change({ finished: !notify.settings.finished })}>{notify.settings.finished ? "已开启" : "已关闭"}</button>
-          </label>
-          {notify.alertHint && <p className="update-note">{notify.alertHint === "off" ? "系统关掉了“任务完成”通知的弹出或震动，任务完成时不会在屏幕上方弹出。" : "任务完成时在屏幕上方弹出并震动。有的手机还要在系统里单独打开“悬浮通知”（或“横幅”）和震动。"}</p>}
-          {notify.alertHint && <button className="action-button" onClick={() => void notify.openAlertSettings()}><Bell size={16} /><span>{notify.alertHint === "off" ? "去打开弹出和震动" : "检查“任务完成”通知设置"}</span></button>}
-          <label className="haptics-setting">需要审批时通知
-            <button type="button" className="action-button" role="switch" aria-label="需要审批时通知" aria-checked={notify.settings.approvals} onClick={() => notify.change({ approvals: !notify.settings.approvals })}>{notify.settings.approvals ? "已开启" : "已关闭"}</button>
-          </label>
-          <label className="haptics-setting">电脑离线时提醒
-            <button type="button" className="action-button" role="switch" aria-label="电脑离线时提醒" aria-checked={notify.settings.offline} onClick={() => notify.change({ offline: !notify.settings.offline })}>{notify.settings.offline ? "已开启" : "已关闭"}</button>
-          </label>
-          <p className="update-note">仅在等待任务结果的通知服务运行时检查。手机有网络、电脑网关连续两分钟不可达才提醒；重新连上会自动撤掉提醒。手机没网时只显示静默状态。</p>
-        </section>}
-
-        <section className="settings-section"><details className="settings-disclosure"><DisclosureSummary>运行策略（仅 Codex）</DisclosureSummary>
-          <p className="update-note">只影响从手机发起的 Codex 任务。默认直接执行、只改工程里的文件。</p>
-          <div className="display-setting"><span>执行前要不要问我</span><div className="segmented two" role="radiogroup" aria-label="执行前要不要问我">
-            <button role="radio" aria-checked={approvalPolicy === "never"} className={approvalPolicy === "never" ? "active" : ""} onClick={() => setApprovalPolicy("never")}><CheckCircle2 size={15} /><span>直接执行</span></button>
-            <button role="radio" aria-checked={approvalPolicy === "on-request"} className={approvalPolicy === "on-request" ? "active" : ""} onClick={() => setApprovalPolicy("on-request")}><AlertCircle size={15} /><span>需要时问我</span></button>
-          </div></div>
-          <div className="display-setting"><span>能改哪些文件</span><div className="segmented" role="radiogroup" aria-label="能改哪些文件">
-            <button role="radio" aria-checked={sandboxMode === "read-only"} className={sandboxMode === "read-only" ? "active" : ""} onClick={() => setSandboxMode("read-only")}><Eye size={15} /><span>只读</span></button>
-            <button role="radio" aria-checked={sandboxMode === "workspace-write"} className={sandboxMode === "workspace-write" ? "active" : ""} onClick={() => setSandboxMode("workspace-write")}><Terminal size={15} /><span>工程内</span></button>
-            <button role="radio" aria-checked={sandboxMode === "danger-full-access"} className={sandboxMode === "danger-full-access" ? "active" : ""} onClick={() => setSandboxMode("danger-full-access")}><KeyRound size={15} /><span>不限</span></button>
-          </div></div>
-          <p className="update-note">“需要时问我”：Codex 要做超出权限的操作时，先在手机上请你审批。“不限”：可以改电脑上任何位置的文件，谨慎使用。</p>
-        </details></section>
-
-
-        {(diagnostics.length > 0 || diagnosticText) && (
-          <section className={`diagnostics ${connectionState}`}>
-            <div className="diagnostics-heading">
-              <span>
-                {connectionState === "ok" ? <CheckCircle2 size={16} /> : connectionState === "error" ? <AlertCircle size={16} /> : <Activity size={16} />}
-                {connectionState === "ok" ? "连接可用" : connectionState === "testing" ? "正在检测" : "连接诊断"}
-              </span>
-              <button className="text-button" onClick={() => copyText(diagnosticText, "diagnostics")}>
-                <Clipboard size={15} />
-                <span>{copied === "diagnostics" ? "已复制" : "复制"}</span>
-              </button>
-            </div>
-            <div className="diagnostic-list">
-              {diagnostics.map((step) => (
-                <div key={step.name} className={`diagnostic-step ${step.ok ? "ok" : "fail"}`}>
-                  <strong>{step.name}</strong>
-                  <span>{step.detail}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+          </>}
+        </Page>
       </aside>
   </>, document.body);
 }

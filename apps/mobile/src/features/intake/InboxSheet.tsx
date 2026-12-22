@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, CircleAlert, Clipboard, Clock, MessageSquare, MoreHorizontal, RefreshCw } from "lucide-react";
 import { useBackLayer } from "../../shared/BackLayers";
-import { inboxDeletedMessage, inboxDeleteQuestion, inboxStateLabel, inboxTime, type InboxDeleted, type InboxItem } from "./inbox";
+import { BottomSheet, FullPage, Page, PageCard, PageRow } from "../../shared/Page";
+import { inboxDeleteConsequence, inboxDeletedMessage, inboxListTime, inboxStateLabel, inboxTime, type InboxDeleted, type InboxItem } from "./inbox";
 import { inboxEntryLimits } from "./inboxEntry";
 
 /**
- * In-app「存收件箱」: paste or type a link or text, optionally add a request, save to the current computer's inbox.
- * Below the form,「最近存的」lists recent entries and how far the computer's tools got with them; each can be deleted.
+ * 「收件箱」page: paste or type a link or text, optionally add a request, save to the current computer's inbox.
+ * 「最近存的」lists recent entries and how far the computer's tools got with them; a row or its ⋯ opens details and 删除这条.
  */
-export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory, onDelete, focusHistory, onClose }: {
+export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory, onDelete, focusHistory, notice, onWithdraw, onClose }: {
   computer: string; initialText: string;
   onSave: (text: string, request: string, signal: AbortSignal) => Promise<void>;
   /** Present only when the installed app can read the clipboard (0.4.8+). */
@@ -18,24 +20,28 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
   onDelete?: (file: string, signal: AbortSignal) => Promise<InboxDeleted>;
   /** Opened from「查看」: scroll to the list. */
   focusHistory?: boolean;
+  /** Result of the last save or 撤回; a new one also reloads the list. */
+  notice?: { text: string; error: boolean } | null;
+  onWithdraw?: () => void;
   onClose: () => void;
 }) {
-  const sheet = useRef<HTMLElement | null>(null), action = useRef<AbortController | null>(null);
+  const action = useRef<AbortController | null>(null);
   const [text, setText] = useState(initialText), [request, setRequest] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const historyRef = useRef<HTMLElement | null>(null), historyAction = useRef<AbortController | null>(null);
   const [history, setHistory] = useState<{ items: InboxItem[]; loading: boolean; error: string }>({ items: [], loading: Boolean(loadHistory), error: "" });
   const removeAction = useRef<AbortController | null>(null);
+  const [opened, setOpened] = useState<InboxItem | null>(null);
   const [removal, setRemoval] = useState<{ file: string | null; text: string; error: boolean }>({ file: null, text: "", error: false });
   async function remove(item: InboxItem) {
-    if (!onDelete || removeAction.current || !window.confirm(inboxDeleteQuestion(item))) return;
+    if (!onDelete || removeAction.current) return;
     const controller = new AbortController(); removeAction.current = controller;
     setRemoval({ file: item.file, text: "", error: false });
     try {
       const result = await onDelete(item.file, controller.signal);
       if (controller.signal.aborted) return;
       setHistory(current => ({ ...current, items: current.items.filter(row => row.file !== item.file) }));
-      setRemoval({ file: null, text: inboxDeletedMessage(result), error: false });
+      setOpened(null); setRemoval({ file: null, text: inboxDeletedMessage(result), error: false });
     } catch (caught) {
       if (!controller.signal.aborted) setRemoval({ file: null, text: caught instanceof Error ? caught.message : "没能删除，请重试", error: true });
     } finally { if (removeAction.current === controller) removeAction.current = null; }
@@ -54,21 +60,19 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
   }
   useEffect(() => {
     void refresh();
-    return () => { historyAction.current?.abort(); removeAction.current?.abort(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once when the sheet opens; 刷新 reloads
+    return () => { action.current?.abort(); historyAction.current?.abort(); removeAction.current?.abort(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once when the page opens; 刷新 and a new notice reload
   }, []);
+  useEffect(() => {
+    if (notice && !notice.error) void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new save or 撤回 changes the list
+  }, [notice]);
   useEffect(() => { if (focusHistory) historyRef.current?.scrollIntoView({ block: "start" }); }, [focusHistory]);
   useEffect(() => { setText(current => current || initialText); }, [initialText]);
-  useEffect(() => {
-    const previous = document.activeElement;
-    sheet.current?.focus();
-    return () => {
-      action.current?.abort();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    };
-  }, []);
   function close() { action.current?.abort(); onClose(); }
+  function closeDetails() { setOpened(null); setRemoval(current => current.file ? current : { file: null, text: "", error: false }); }
   useBackLayer(true, close, 220);
+  useBackLayer(Boolean(opened), closeDetails, 225);
   async function paste() {
     setError("");
     const value = await onPaste?.().catch(() => null);
@@ -78,51 +82,76 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
   async function save() {
     if (action.current || !text.trim()) return;
     const controller = new AbortController(); action.current = controller; setBusy(true); setError("");
-    try { await onSave(text, request, controller.signal); }
+    try {
+      await onSave(text, request, controller.signal);
+      if (!controller.signal.aborted) { setText(""); setRequest(""); }
+    }
     catch (caught) { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "没能存进收件箱，请重试"); }
     finally { if (!controller.signal.aborted) { action.current = null; setBusy(false); } }
   }
-  return <div className="voice-scrim intake-scrim" onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <section ref={sheet} tabIndex={-1} className="voice-sheet intake-sheet" role="dialog" aria-modal="true" aria-labelledby="inbox-title" onKeyDown={event => {
-      if (event.key === "Escape") { event.preventDefault(); close(); }
-    }}>
-      <header><strong id="inbox-title">存收件箱</strong></header>
-      <p>存到「{computer}」的收件箱，电脑上的脚本会接着处理。只收文字和链接。</p>
-      <div className="intake-inbox">
-        <label className="intake-request"><span>链接或文字</span>
-          <textarea value={text} rows={4} maxLength={inboxEntryLimits.text} disabled={busy} placeholder="长按粘贴链接或文字" onChange={event => setText(event.target.value)} />
-        </label>
-        {onPaste && <button type="button" className="text-action" disabled={busy} onClick={() => void paste()}>粘贴剪贴板</button>}
-        <label className="intake-request"><span>附一句要求（可选）</span>
-          <textarea value={request} rows={2} maxLength={1000} disabled={busy} placeholder="比如：照这个给我的课加一节" onChange={event => setRequest(event.target.value)} />
-        </label>
-      </div>
-      <div className="intake-actions">
-        <button type="button" className="action-button" disabled={busy || !text.trim()} onClick={() => void save()}>存进收件箱</button>
-        <button type="button" className="action-button" onClick={close}>取消</button>
-      </div>
-      {busy && <p role="status">正在存…</p>}{error && <p role="alert">{error}</p>}
+  const loading = history.loading;
+  return <FullPage label="收件箱" onClose={close}>
+    <Page title="收件箱" subtitle={`存到「${computer}」，电脑会接着处理`} onBack={close}
+      action={loadHistory && <button type="button" className="icon-button" aria-label="刷新收件箱" disabled={loading} onClick={() => void refresh()}><RefreshCw size={20} className={loading ? "spin" : undefined} aria-hidden="true" /></button>}
+      footer={notice && <div className={`page-toast${notice.error ? " error" : ""}`} role={notice.error ? "alert" : "status"}><span>{notice.text}</span>
+        {onWithdraw && <button type="button" onClick={onWithdraw}>撤回</button>}</div>}>
+      <PageCard>
+        <textarea className="inbox-text" aria-label="链接或文字" value={text} rows={3} maxLength={inboxEntryLimits.text} disabled={busy} placeholder="长按粘贴链接或文字" onChange={event => setText(event.target.value)} />
+        {onPaste && <PageRow icon={<Clipboard size={18} />} disabled={busy} trailing={null} onClick={() => void paste()}>粘贴剪贴板里的内容</PageRow>}
+        <label className="page-row inbox-request"><span className="page-row-icon" aria-hidden="true"><MessageSquare size={18} /></span>
+          <textarea aria-label="附一句要求（可选）" value={request} rows={1} maxLength={inboxEntryLimits.request} disabled={busy} placeholder="附一句要求，比如：照这个加一节（可不填）" onChange={event => setRequest(event.target.value)} /></label>
+        <div className="inbox-save"><button type="button" className="page-button wide" disabled={busy || !text.trim()} onClick={() => void save()}>{busy ? "正在存…" : "存进收件箱"}</button></div>
+      </PageCard>
+      {error && <p className="page-note error" role="alert">{error}</p>}
       {loadHistory && <section ref={historyRef} className="inbox-history" aria-labelledby="inbox-history-title">
-        <div className="inbox-history-head"><strong id="inbox-history-title">最近存的</strong>
-          <button type="button" className="text-action" disabled={history.loading} onClick={() => void refresh()}>刷新</button></div>
-        {history.loading && <p role="status">正在读取…</p>}
-        {history.error && <p role="alert">{history.error}</p>}
-        {!history.loading && !history.error && history.items.length === 0 && <p>这台电脑的收件箱里还没有记录。</p>}
-        {removal.text && <p role={removal.error ? "alert" : "status"}>{removal.text}</p>}
-        {history.items.length > 0 && <InboxHistoryList items={history.items} onDelete={onDelete ? item => void remove(item) : undefined} deleting={removal.file} />}
+        <div className="page-group-title"><h2 id="inbox-history-title">最近存的</h2></div>
+        {removal.text && !opened && <p className={`page-note${removal.error ? " error" : ""}`} role={removal.error ? "alert" : "status"}>{removal.text}</p>}
+        {history.error && <p className="page-note error" role="alert">{history.error}</p>}
+        {loading && history.items.length === 0 && <p className="page-empty" role="status">正在读取…</p>}
+        {!loading && !history.error && history.items.length === 0 && <p className="page-empty">这台电脑的收件箱里还没有记录。</p>}
+        {history.items.length > 0 && <InboxHistoryList items={history.items} onOpen={setOpened} />}
       </section>}
-    </section>
-  </div>;
+    </Page>
+    {opened && <InboxDetails item={opened} onDelete={onDelete ? () => void remove(opened) : undefined} deleting={removal.file === opened.file} error={removal.error ? removal.text : ""} onClose={closeDetails} />}
+  </FullPage>;
 }
 
-/** 「最近存的」rows: preview, time, state (and 已建事项卡), the attached request, what the computer reported and 删除. */
-export function InboxHistoryList({ items, now, onDelete, deleting }: { items: InboxItem[]; now?: Date; onDelete?: (item: InboxItem) => void; deleting?: string | null }) {
-  return <ol className="inbox-history-list">{items.map(item => <li key={item.file} className={`inbox-history-item is-${item.state}`}>
-    <span className="inbox-history-text">{item.preview || "（没有文字）"}</span>
-    <span className="inbox-history-meta">{inboxTime(item.createdAt, now)} · <span className="inbox-history-state">{inboxStateLabel(item)}</span>{item.workItemUid ? " · 已建事项卡" : ""}</span>
-    {item.request && <span className="inbox-history-note">要求：{item.request}</span>}
-    {item.detail && <span className="inbox-history-note">{item.detail}</span>}
-    {onDelete && <button type="button" className="text-action inbox-history-delete" disabled={Boolean(deleting)} aria-label={`删除：${item.preview || "没有文字的一条"}`}
-      onClick={() => onDelete(item)}>{deleting === item.file ? "正在删除…" : "删除"}</button>}
-  </li>)}</ol>;
+const itemTitle = (item: InboxItem) => item.preview || "（没有文字）";
+
+function StateIcon({ state }: { state: InboxItem["state"] }) {
+  if (state === "processing") return <span className="running-ring" />;
+  if (state === "done") return <Check size={18} />;
+  if (state === "failed") return <CircleAlert size={18} />;
+  if (state === "forwarded" || state === "moved") return <ArrowRight size={18} />;
+  return <Clock size={18} />;
+}
+
+/** 「最近存的」rows: state, text, what the computer reported (or the request while it waits) and time. */
+export function InboxHistoryList({ items, now, onOpen }: { items: InboxItem[]; now?: Date; onOpen: (item: InboxItem) => void }) {
+  return <PageCard><ol className="page-items">{items.map(item => <li key={item.file} className={`page-item is-${item.state}`}>
+    <button type="button" className="page-item-main" onClick={() => onOpen(item)}>
+      <span className="page-item-icon" aria-hidden="true"><StateIcon state={item.state} /></span>
+      <span className="page-item-text"><strong>{itemTitle(item)}</strong>
+        <small>{[inboxStateLabel(item), item.detail || (item.request && `要求：${item.request}`), item.workItemUid && "已建事项卡"].filter(Boolean).join(" · ")}</small></span>
+      <time dateTime={item.createdAt}>{inboxListTime(item.createdAt, now)}</time>
+    </button>
+    <button type="button" className="icon-button" aria-label={`更多：${itemTitle(item)}`} onClick={() => onOpen(item)}><MoreHorizontal size={20} aria-hidden="true" /></button>
+  </li>)}</ol></PageCard>;
+}
+
+/** One entry in full, with 删除这条 and what it does. Without `onDelete` (old gateway) there is no button. */
+export function InboxDetails({ item, now, onDelete, deleting, error, onClose }: { item: InboxItem; now?: Date; onDelete?: () => void; deleting: boolean; error: string; onClose: () => void }) {
+  return <BottomSheet title={itemTitle(item)} onClose={onClose}>
+    <dl className="page-facts">
+      <div><dt>状态</dt><dd>{inboxStateLabel(item)}</dd></div>
+      {item.detail && <div><dt>结果</dt><dd>{item.detail}</dd></div>}
+      {item.request && <div><dt>要求</dt><dd>{item.request}</dd></div>}
+      {item.workItemUid && <div><dt>事项</dt><dd>已建事项卡，在「事项」里看</dd></div>}
+      <div><dt>存入</dt><dd>{inboxTime(item.createdAt, now)}</dd></div>
+    </dl>
+    {error && <p className="page-note error" role="alert">{error}</p>}
+    {onDelete ? <><button type="button" className="page-button danger wide" disabled={deleting} onClick={onDelete}>{deleting ? "正在删除…" : "删除这条"}</button>
+      <p className="page-note">{inboxDeleteConsequence(item)}</p></>
+      : <button type="button" className="page-button quiet wide" onClick={onClose}>关闭</button>}
+  </BottomSheet>;
 }

@@ -21,7 +21,7 @@ export function ItemStateActions({ item, send, disabled, onItem }: Props) {
   const automatic = item.lastTransition?.actor === 'system' ? item.lastTransition : null;
   return <div className="handoff-actions item-state-actions">
     {automatic && <p className="item-state-note">由 Agent 进度自动更新{automatic.reason ? `：${automatic.reason}` : ''}</p>}
-    {stateActions(item.state).map(action => <button key={action.label} disabled={busy || disabled} onClick={() => apply(action)}>{action.label}</button>)}
+    {stateActions(item.state).map(action => <button key={action.label} className={'decision' in action.body && action.body.decision === 'accept' ? 'primary-button' : undefined} disabled={busy || disabled} onClick={() => apply(action)}>{action.label}</button>)}
     {(item.state === 'todo' || item.state === 'in_progress') && <button disabled={busy || disabled} onClick={() => void run(() => send<WorkItemResponse>(`/api/work-items/${item.uid}`))}>刷新状态</button>}
     {error && <p role="alert">{error}</p>}
   </div>;
