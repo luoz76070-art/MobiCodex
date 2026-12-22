@@ -2,6 +2,8 @@
 export type HomeRequest = {
   id: string; kind: "approval" | "question"; title: string; detail: string;
   risks: string[]; canAllow: boolean; canDeny: boolean;
+  /** `detail` is the whole command. Older gateways do not send it, and may show only the working directory. */
+  complete?: boolean;
 };
 export type HomeItem = {
   key: string; title: string; running: boolean; requests: HomeRequest[];
@@ -18,9 +20,6 @@ export function groupHomeItems(items: HomeItem[]) {
   };
 }
 
-/** The gateway cuts long details at 240 characters and marks the cut with an ellipsis. */
-const completeDetail = (text: string) => text.trim().length > 0 && text.length < 240 && !text.endsWith("…");
-
 /**
  * The one request that may be decided without opening the session: a single approval, shown in full, that the
  * gateway found no risk in. Everything else only offers 查看.
@@ -28,7 +27,7 @@ const completeDetail = (text: string) => text.trim().length > 0 && text.length <
 export function directApproval(item: HomeItem): HomeRequest | null {
   const [request] = item.requests;
   return item.requests.length === 1 && request.kind === "approval" && request.canAllow && request.canDeny
-    && !request.risks.length && completeDetail(request.detail) ? request : null;
+    && !request.risks.length && request.complete === true && Boolean(request.detail.trim()) ? request : null;
 }
 
 export function waitingLabel(item: HomeItem) {

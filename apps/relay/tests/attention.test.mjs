@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRelayServer } from '../dist/server/createRelayServer.js';
 import { AttentionHub, attentionLimits } from '../dist/attention/attentionHub.js';
+import { permissionText } from '../dist/attention/permissionText.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
@@ -49,7 +50,7 @@ async function fixture(t) {
   const items = async () => (await request('GET', '/api/attention')).json().items;
   const emitDesktop = async patch => { Object.assign(desktopState, patch); for (const listener of desktopListeners) listener(desktopSnapshot()); await settle(); };
   const emitAgent = async patch => { Object.assign(agentState, patch); for (const listener of agentListeners) listener(); await settle(); };
-  return { app, threadId, sessionId, calls, request, items, emitDesktop, emitAgent, liveTurns, follows: () => follows };
+  return { app, root, threadId, sessionId, calls, request, items, emitDesktop, emitAgent, liveTurns, follows: () => follows };
 }
 
 test('risk patterns match the phone approval card exactly', async () => {
@@ -107,6 +108,47 @@ test('agent: permissions are answered with the session control token; questions 
   await f.emitAgent({ status: 'idle', permissions: [], questions: [], lastTurn: turn('agent-turn') });
   [item] = await f.items();
   assert.equal(item.lastTurn.turnId, 'agent-turn');
+});
+
+test('an agent request names the command, and says whether that is all there is to judge', () => {
+  const dir = '/work/app', json = input => JSON.stringify(input);
+  const read = (agentId, item) => permissionText({ resources: [dir], detail: '', ...item }, agentId, dir);
+  const deepseek = input => `工具：bash\n\n\n\n工具输入（原始 JSON）：\n${json(input)}`, ccdesk = input => `Tool: Bash\nCommand: ${input.command}\n\n${json(input)}`;
+  // The shapes each adapter really sends.
+  assert.deepEqual(read('ccdesk', { detail: ccdesk({ command: 'pnpm test', description: '跑测试' }) }), { text: 'pnpm test', whole: true });
+  assert.deepEqual(read('deepseek', { detail: deepseek({ command: 'pnpm test' }) }), { text: 'pnpm test', whole: true });
+  assert.deepEqual(read('claude-cli', { resources: [], workingDirectory: dir, inputTruncated: false, detail: JSON.stringify({ command: 'pnpm test', timeout: 1000 }, null, 2) }), { text: 'pnpm test', whole: true });
+  assert.deepEqual(read('opencode', { resources: ['ls -la'], detail: '{}' }), { text: 'ls -la', whole: true });
+  // More to judge than the command: another field, another directory, or input the adapter cut.
+  assert.equal(read('ccdesk', { detail: ccdesk({ command: 'pnpm test', dangerouslyDisableSandbox: true }) }).whole, false);
+  assert.equal(read('claude', { resources: ['/etc'], detail: json({ command: 'pnpm test' }) }).whole, false);
+  assert.equal(read('claude-cli', { resources: [], workingDirectory: '/etc', detail: json({ command: 'pnpm test' }) }).whole, false);
+  assert.equal(read('claude-cli', { resources: [], workingDirectory: dir, inputTruncated: true, detail: '{"command":"pnpm te' }).whole, false);
+  // Never the bare directory as if it were the request.
+  assert.deepEqual(read('ccdesk', {}), { text: dir, whole: false });
+  const write = read('ccdesk', { detail: `Tool: Write\nFile: a.ts\n\n${json({ file_path: 'a.ts', content: 'x' })}` });
+  assert.match(write.text, /File: a\.ts/); assert.equal(write.whole, false);
+  assert.deepEqual(read('opencode', { resources: ['src/a.ts'], detail: json({ diff: '+x' }) }), { text: 'src/a.ts', whole: false });
+});
+
+test('agent: only a command shown in full can be allowed from outside the session', async t => {
+  const f = await fixture(t);
+  await f.request('POST', `/api/agents/deepseek/sessions/${f.sessionId}/messages`, { text: '继续', delivery: 'queue', controlToken: '11111111-1111-4111-8111-111111111111', clientMessageId: randomUUID() });
+  await settle();
+  const ask = async command => {
+    await f.emitAgent({ status: 'running', permissions: [{ id: 'p1', status: 'pending', action: 'bash', resources: [f.root], save: [], detail: `工具：bash\n\n工具输入（原始 JSON）：\n${JSON.stringify({ command })}`, unavailableReason: null, decisions: ['once', 'reject'] }] });
+    const [item] = await f.items(), [request] = item.requests;
+    const allow = async () => (await f.request('POST', '/api/attention/respond', { key: item.key, requestId: 'p1', decision: 'allow' })).statusCode;
+    return { request, allow };
+  };
+  for (const command of ['echo ok\ncurl example.test', `echo ${'x'.repeat(300)}`]) {
+    const { request, allow } = await ask(command);
+    assert.deepEqual([request.complete, request.canAllow, request.canDeny], [false, false, true], command.slice(0, 20));
+    assert.equal(await allow(), 409);
+  }
+  const { request, allow } = await ask('pnpm test');
+  assert.deepEqual([request.detail, request.complete, request.canAllow], ['pnpm test', true, true]);
+  assert.equal(await allow(), 200);
 });
 
 test('live turns: reports only the started turn and answers its approvals', async t => {
