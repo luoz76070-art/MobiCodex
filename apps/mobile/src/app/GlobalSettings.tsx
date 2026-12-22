@@ -19,6 +19,7 @@ import { toFriendlyFetchError, apiGet as requestGet, buildUrl, normalizeEndpoint
 import { makeDiagnosticText, openHealthUrl } from "../features/connection/diagnostics";
 import { shortPath } from "../features/threads/model";
 import { writeClipboard } from "../shared/clipboard";
+import { PageSwitch } from "../shared/Page";
 
 export type CodexPreferences = {
   splitMode: SplitMode; setSplitMode: (value: SplitMode) => void;
@@ -328,19 +329,18 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
           </div>
           <>
             {cachedSystemPalette() && <label className="haptics-setting">跟随系统取色
-              <button type="button" className="action-button" role="switch" aria-label="跟随系统取色" aria-checked={display.dynamicColor} onClick={() => changeDisplay({ dynamicColor: !display.dynamicColor })}>{display.dynamicColor ? "已开启" : "已关闭"}</button>
+              <PageSwitch label="跟随系统取色" checked={display.dynamicColor} onChange={() => changeDisplay({ dynamicColor: !display.dynamicColor })} />
             </label>}
             <div className="display-setting"><span>聊天字号</span><div className="segmented four" role="radiogroup" aria-label="聊天字号">{chatFontScales.map(option => <button key={option.value} role="radio" aria-checked={display.chatFontScale === option.value} className={display.chatFontScale === option.value ? "active" : ""} onClick={() => changeDisplay({ chatFontScale: option.value })}><span>{option.label}</span></button>)}</div></div>
             <label className="haptics-setting">显示工具卡片
-              <button type="button" className="action-button" role="switch" aria-label="显示工具卡片" aria-checked={display.showToolCards} onClick={() => changeDisplay({ showToolCards: !display.showToolCards })}>{display.showToolCards ? "已开启" : "已关闭"}</button>
+              <PageSwitch label="显示工具卡片" checked={display.showToolCards} onChange={() => changeDisplay({ showToolCards: !display.showToolCards })} />
             </label>
             <label className="haptics-setting">显示工具结果摘要
-              <button type="button" className="action-button" role="switch" aria-label="显示工具结果摘要" aria-checked={display.showToolResultSummary} onClick={() => changeDisplay({ showToolResultSummary: !display.showToolResultSummary })}>{display.showToolResultSummary ? "已开启" : "已关闭"}</button>
+              <PageSwitch label="显示工具结果摘要" checked={display.showToolResultSummary} onChange={() => changeDisplay({ showToolResultSummary: !display.showToolResultSummary })} />
             </label>
           </>
           <label className="haptics-setting">发送和审批时轻微震动
-            <button type="button" className="action-button" role="switch" aria-label="发送和审批时轻微震动" aria-checked={haptics}
-              onClick={() => { setHapticsEnabled(!haptics); setHaptics(!haptics); }}>{haptics ? "已开启" : "已关闭"}</button>
+            <PageSwitch label="发送和审批时轻微震动" checked={haptics} onChange={() => { setHapticsEnabled(!haptics); setHaptics(!haptics); }} />
           </label>
         </section>
 
@@ -349,15 +349,15 @@ export function GlobalSettings({ manager, addingComputer, settingsOpen, onClose,
           <p className="update-note">手机上发出的任务完成、失败或需要审批时提醒你。只在有任务运行时保持连接，结束后自动断开。</p>
           {notify.permission && notify.permission !== "granted" && <button className="action-button" onClick={() => void notify.allow()}><Bell size={16} /><span>{notify.permission === "denied" ? "通知被系统关掉了，去打开" : "允许通知"}</span></button>}
           <label className="haptics-setting">任务完成时通知
-            <button type="button" className="action-button" role="switch" aria-label="任务完成时通知" aria-checked={notify.settings.finished} onClick={() => notify.change({ finished: !notify.settings.finished })}>{notify.settings.finished ? "已开启" : "已关闭"}</button>
+            <PageSwitch label="任务完成时通知" checked={notify.settings.finished} onChange={() => notify.change({ finished: !notify.settings.finished })} />
           </label>
           {notify.alertHint && <p className="update-note">{notify.alertHint === "off" ? "系统关掉了“任务完成”通知的弹出或震动，任务完成时不会在屏幕上方弹出。" : "任务完成时在屏幕上方弹出并震动。有的手机还要在系统里单独打开“悬浮通知”（或“横幅”）和震动。"}</p>}
           {notify.alertHint && <button className="action-button" onClick={() => void notify.openAlertSettings()}><Bell size={16} /><span>{notify.alertHint === "off" ? "去打开弹出和震动" : "检查“任务完成”通知设置"}</span></button>}
           <label className="haptics-setting">需要审批时通知
-            <button type="button" className="action-button" role="switch" aria-label="需要审批时通知" aria-checked={notify.settings.approvals} onClick={() => notify.change({ approvals: !notify.settings.approvals })}>{notify.settings.approvals ? "已开启" : "已关闭"}</button>
+            <PageSwitch label="需要审批时通知" checked={notify.settings.approvals} onChange={() => notify.change({ approvals: !notify.settings.approvals })} />
           </label>
           <label className="haptics-setting">电脑离线时提醒
-            <button type="button" className="action-button" role="switch" aria-label="电脑离线时提醒" aria-checked={notify.settings.offline} onClick={() => notify.change({ offline: !notify.settings.offline })}>{notify.settings.offline ? "已开启" : "已关闭"}</button>
+            <PageSwitch label="电脑离线时提醒" checked={notify.settings.offline} onChange={() => notify.change({ offline: !notify.settings.offline })} />
           </label>
           <p className="update-note">仅在等待任务结果的通知服务运行时检查。手机有网络、电脑网关连续两分钟不可达才提醒；重新连上会自动撤掉提醒。手机没网时只显示静默状态。</p>
         </section>}
