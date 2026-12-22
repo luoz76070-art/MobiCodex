@@ -107,7 +107,7 @@ export function syntheticApiResponse(url, method) {
   if (method === 'POST' && route.endsWith('/stream-token') && streamKind(route.replace(/\/stream-token$/u, '/events'))) return { streamToken: credential };
   assert.equal(method, 'GET', `Unexpected write: ${method} ${route}`);
   if (['/api/threads', '/api/live/threads'].includes(route)) return { threads, nextOffset: threads.length, hasMore: false };
-  if (route === '/api/connection') return { ok: true };
+  if (route === '/api/connection') return { ok: true, authenticated: true };
   if (route === '/api/diagnostics') return { ok: true };
   if (route === '/api/live/turns') return { turns: [] };
   if (route === '/api/desktop/active') return { thread, source: 'ipc-stream' };
@@ -123,6 +123,7 @@ export function syntheticApiResponse(url, method) {
   for (const agent of agents) {
     if (route === `/api/agents/${agent.id}/sessions`) return { sessions: sessions[agent.id], cursor: null };
   }
+  if (route === '/api/inbox') return { items: [{ file: 'synthetic.json', createdAt: syntheticData.now, preview: '示例链接', request: null, workItemUid: null, state: 'done', folder: 'done', detail: '已整理成笔记', updatedAt: syntheticData.now }] };
   if (route === '/api/work-items') return { storeId: 'synthetic-store', storeRevision: 1, items: workItems, nextCursor: null };
   throw new Error(`Missing synthetic response: ${method} ${route}`);
 }
@@ -253,7 +254,7 @@ export async function openSyntheticPage(browser, server, { name = 'synthetic-app
     });
     await page.addInitScript(seedSyntheticStorage, { origin: server.origin, theme, initial, threads, threadId, now, credential });
     await page.goto(server.origin, { waitUntil: 'domcontentloaded' });
-    await page.locator('.workspace-header').waitFor();
+    await page.locator('.workspace-header, .home-header').first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     return { page, context, errors, calls, name, scope: `screens:synthetic:${server.origin}` };
   } catch (error) {

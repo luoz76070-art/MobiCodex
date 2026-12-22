@@ -11,7 +11,7 @@ import { build } from 'esbuild';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-inbox-entry-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet, InboxHistoryList } from './apps/mobile/src/features/intake/InboxSheet'; export { inboxStateLabel, inboxListFailure, inboxTime, inboxDeleteFailure, inboxDeletedMessage, inboxDeleteQuestion } from './apps/mobile/src/features/intake/inbox'; export { ensureHttpOk } from './apps/mobile/src/features/connection/http'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export * from './apps/mobile/src/features/intake/inboxEntry'; export { InboxSheet, InboxHistoryList, InboxDetails } from './apps/mobile/src/features/intake/InboxSheet'; export { inboxListTime, inboxStateLabel, inboxListFailure, inboxTime, inboxDeleteFailure, inboxDeletedMessage, inboxDeleteConsequence } from './apps/mobile/src/features/intake/inbox'; export { ensureHttpOk } from './apps/mobile/src/features/connection/http'; export { WorkspaceHeader } from './apps/mobile/src/shared/WorkspaceHeader'; export { peekClipboard, readClipboard, clipboardReadSupported } from './apps/mobile/src/shared/clipboard'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'inbox-entry.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')],
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'inbox-entry.cjs'));
@@ -65,8 +65,7 @@ test('outside the native app the clipboard is never read', async () => {
 test('InboxSheet names the computer, keeps save disabled until there is text and offers paste only when supported', () => {
   const render = props => m.renderToStaticMarkup(m.createElement(m.InboxSheet, { computer: '书房电脑', initialText: '', onSave: async () => {}, onClose() {}, ...props }));
   const empty = render();
-  assert.match(empty, /存收件箱/);
-  assert.match(empty, /存到「书房电脑」的收件箱/);
+  assert.match(empty, /<h1>收件箱<\/h1><p>存到「书房电脑」/);
   assert.match(empty, /disabled="">存进收件箱/);
   assert.match(empty, /长按粘贴链接或文字/);
   assert.doesNotMatch(empty, /粘贴剪贴板/);
@@ -130,22 +129,21 @@ test('InboxSheet shows 最近存的 only with a loader; rows carry state, card, 
   const sheet = props => m.renderToStaticMarkup(m.createElement(m.InboxSheet, { computer: '书房电脑', initialText: '', onSave: async () => {}, onClose() {}, ...props }));
   assert.doesNotMatch(sheet(), /最近存的/);
   const loading = sheet({ loadHistory: async () => [] });
-  assert.match(loading, /最近存的/); assert.match(loading, /正在读取…/); assert.match(loading, /disabled="">刷新/);
+  assert.match(loading, /最近存的/); assert.match(loading, /正在读取…/); assert.match(loading, /aria-label="刷新收件箱" disabled=""/);
   const now = new Date(2026, 11, 19, 10, 0), at = new Date(2026, 11, 19, 8, 43).toISOString();
   const row = (state, extra = {}) => ({ file: `20261219T004300Z-0000000${state.length}.json`, createdAt: at, preview: 'https://example.test/a', request: null, workItemUid: null, state, folder: null, detail: null, updatedAt: at, ...extra });
-  const list = m.renderToStaticMarkup(m.createElement(m.InboxHistoryList, { now, items: [
+  const list = m.renderToStaticMarkup(m.createElement(m.InboxHistoryList, { now, onOpen() {}, items: [
     row('failed', { folder: 'failed', detail: '下载失败：需要登录' }),
     row('done', { request: '整理成笔记', workItemUid: 'u'.repeat(36), detail: '已整理成笔记：raw/示例.md' }),
     row('pending', { preview: '' }),
   ] }));
-  assert.match(list, /class="inbox-history-item is-failed"/);
-  assert.match(list, /今天 08:43 · <span class="inbox-history-state">处理失败<\/span>/);
-  assert.match(list, /下载失败：需要登录/);
-  assert.match(list, /已处理<\/span> · 已建事项卡/);
-  assert.match(list, /要求：整理成笔记/); assert.match(list, /已整理成笔记：raw\/示例.md/);
-  assert.match(list, /（没有文字）/);
-  const css = fsSync.readFileSync('apps/mobile/src/styles.css', 'utf8');
-  for (const rule of ['.inbox-history {', '.inbox-history-item {', '.inbox-history-item.is-failed .inbox-history-state']) assert.ok(css.includes(rule), rule);
+  assert.match(list, /class="page-item is-failed"/);
+  assert.match(list, /<small>处理失败 · 下载失败：需要登录<\/small>/);
+  assert.match(list, /<small>已处理 · 已整理成笔记：raw\/示例.md · 已建事项卡<\/small>/, 'the result replaces the request once there is one');
+  assert.match(list, /<strong>（没有文字）<\/strong><small>等待处理<\/small>/);
+  assert.equal((list.match(/08:43<\/time>/g) ?? []).length, 3);
+  assert.equal(m.inboxListTime(at, now), '08:43'); assert.equal(m.inboxListTime(now.toISOString(), now), '刚刚');
+  assert.equal(m.inboxListTime(new Date(2026, 11, 18, 21, 10).toISOString(), now), '昨天'); assert.equal(m.inboxListTime('not a date', now), '');
 });
 
 test('App wiring: the sheet lists and deletes recent entries; a save notice offers 查看 and 撤回 on the computer it went to', async () => {
@@ -163,8 +161,8 @@ test('App wiring: the sheet lists and deletes recent entries; a save notice offe
 });
 
 test('delete: the question, the result wording and failures (old gateway, entry already gone)', () => {
-  assert.equal(m.inboxDeleteQuestion({ workItemUid: null }), '删除这条？电脑上的脚本会撤回已经据它整理出的内容。');
-  assert.match(m.inboxDeleteQuestion({ workItemUid: 'u'.repeat(36) }), /，还没开始的事项卡会一起退回。$/);
+  assert.equal(m.inboxDeleteConsequence({ workItemUid: null }), '电脑上的脚本会撤回已经据它整理出的内容。');
+  assert.match(m.inboxDeleteConsequence({ workItemUid: 'u'.repeat(36) }), /，还没开始的事项卡会一起退回。$/);
   assert.equal(m.inboxDeletedMessage({ card: null }), '已删除'); assert.equal(m.inboxDeletedMessage({ card: 'missing' }), '已删除');
   assert.equal(m.inboxDeletedMessage({ card: 'returned' }, '已撤回'), '已撤回，事项卡也退回了');
   assert.equal(m.inboxDeletedMessage({ card: 'kept' }), '已删除。事项卡已经开始处理，没有动它，请在「事项」里处理');
@@ -176,17 +174,32 @@ test('delete: the question, the result wording and failures (old gateway, entry 
   assert.equal(m.inboxDeleteFailure(new Error('网络断了')).message, '网络断了');
 });
 
-test('最近存的 rows offer 删除 only when the sheet can delete; while one is deleting it says so and the others wait', () => {
-  const at = new Date(2026, 11, 19, 8, 43).toISOString();
-  const row = n => ({ file: `20261219T00430${n}Z-0000000${n}.json`, createdAt: at, preview: `https://example.test/${n}`, request: null, workItemUid: null, state: 'done', folder: 'done', detail: null, updatedAt: at });
-  const render = props => m.renderToStaticMarkup(m.createElement(m.InboxHistoryList, { items: [row(1), row(2)], ...props }));
-  assert.doesNotMatch(render(), /删除/);
-  const idle = render({ onDelete() {}, deleting: null });
-  assert.match(idle, /<button type="button" class="text-action inbox-history-delete" aria-label="删除：https:\/\/example.test\/1">删除<\/button>/);
-  assert.doesNotMatch(idle, /disabled/);
-  const busy = render({ onDelete() {}, deleting: row(2).file });
-  assert.equal((busy.match(/disabled=""/g) ?? []).length, 2);
-  assert.match(busy, /aria-label="删除：https:\/\/example.test\/2">正在删除…<\/button>/);
-  assert.match(busy, /aria-label="删除：https:\/\/example.test\/1">删除<\/button>/);
-  assert.ok(fsSync.readFileSync('apps/mobile/src/styles.css', 'utf8').includes('.inbox-history-delete {'));
+test('#85 every row shows ⋯ and opens its details; 删除这条 is there only when the computer can delete', () => {
+  const now = new Date(2026, 11, 19, 10, 0), at = new Date(2026, 11, 18, 16, 20).toISOString();
+  const row = (n, extra = {}) => ({ file: `20261219T00430${n}Z-0000000${n}.json`, createdAt: at, preview: `https://example.test/${n}`, request: '整理成笔记', workItemUid: null, state: 'done', folder: 'done', detail: '已整理成笔记', updatedAt: at, ...extra });
+  const opened = [], tree = m.InboxHistoryList({ items: [row(1), row(2)], now, onOpen: item => opened.push(item.file) });
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
+  const more = nodes(tree).filter(node => node.type === 'button' && /^更多：/.test(node.props['aria-label'] ?? ''));
+  assert.deepEqual(more.map(node => node.props['aria-label']), ['更多：https://example.test/1', '更多：https://example.test/2']);
+  more[1].props.onClick(); nodes(tree).find(node => node.type === 'button' && node.props.className === 'page-item-main').props.onClick();
+  assert.deepEqual(opened, [row(2).file, row(1).file], 'the ⋯ and the row itself lead to the same place');
+
+  const details = props => m.renderToStaticMarkup(m.createElement(m.InboxDetails, { item: row(1), now, deleting: false, error: '', onClose() {}, onDelete() {}, ...props }));
+  const idle = details();
+  for (const shown of ['已处理', '已整理成笔记', '整理成笔记', '昨天 16:20']) assert.ok(idle.includes(shown), shown);
+  assert.match(idle, /<button type="button" class="page-button danger wide">删除这条<\/button><p class="page-note">电脑上的脚本会撤回/);
+  assert.match(details({ item: row(1, { workItemUid: 'u'.repeat(36) }) }), /还没开始的事项卡会一起退回/);
+  assert.match(details({ deleting: true }), /disabled="">正在删除…/);
+  assert.match(details({ error: '网络断了' }), /role="alert">网络断了/);
+  assert.doesNotMatch(details({ onDelete: undefined }), /删除/);
+});
+
+test('#85 a save keeps the page open and offers 撤回 there', async () => {
+  const page = m.renderToStaticMarkup(m.createElement(m.InboxSheet, { computer: '书房电脑', initialText: '', onSave: async () => {}, onClose() {}, notice: { text: '已存进「书房电脑」的收件箱', error: false }, onWithdraw() {} }));
+  assert.match(page, /<div class="page-toast" role="status"><span>已存进「书房电脑」的收件箱<\/span><button type="button">撤回<\/button>/);
+  const app = await read('apps/mobile/src/app/App.tsx');
+  assert.match(app, /notice={inboxNotice} onWithdraw={withdrawTarget && \(\(\) => withdrawInbox\(withdrawTarget\)\)}/);
+  assert.match(app, /{inboxNotice && !inboxSheet && <SystemNotice/, 'the same notice is not shown twice');
+  const save = app.slice(app.indexOf('const saveInbox ='), app.indexOf('const loadInboxHistory ='));
+  assert.doesNotMatch(save, /setInboxSheet\(null\)/);
 });

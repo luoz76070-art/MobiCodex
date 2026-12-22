@@ -6,6 +6,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { voiceInputDriver } from './helpers/voice-input-driver.mjs';
+import { inlineParts, pageParts } from './helpers/page-parts.mjs';
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'mobile-capture-'));
 test.after(()=>fs.rm(temp,{recursive:true,force:true}));
 await build({stdin:{contents:`export * from './apps/mobile/src/features/capture/model'; export * from './apps/mobile/src/features/voice/model'; export * from './apps/mobile/src/features/voice/recovery'; export * from './apps/mobile/src/features/connection/authorization';`,resolveDir:process.cwd()},outfile:path.join(temp,'model.mjs'),bundle:true,platform:'node',format:'esm',define:{'import.meta.env':'{}'}});
@@ -114,15 +115,15 @@ function panelDriver(client){
   const useState=initial=>{const i=cursor++;slots[i]??={value:typeof initial==='function'?initial():initial};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;dirty=true;}];};
   const useMemo=(fn,deps)=>{const i=cursor++;if(!slots[i]||deps.some((v,j)=>v!==slots[i].deps[j]))slots[i]={value:fn(),deps};return slots[i].value;};
   const useEffect=(fn,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});};
-  const h=(type,props,...children)=>({type,props:{...props,children}});
+  const h=inlineParts((type,props,...children)=>({type,props:{...props,children}})),parts=pageParts(h);
   const document={body:{},activeElement:null},window={addEventListener(){},removeEventListener(){},confirm:()=>true};
-  const factory=new Function('useEffect','useMemo','useRef','useState','createPortal','VoiceInput','useDeviceRevoked','deviceRevokedMessage','captureApi','canvasPreview','captureTransaction','useCaptureVoice','voiceDraftHash','document','window','navigator','h','Fragment','ItemHandoff','ItemStateActions',panelJs+';return CapturePanel');
-  const component=factory(useEffect,useMemo,useRef,useState,v=>v,'voice',()=>revoked,'此设备已被撤销，请重新配对',()=>client,async()=>file(),captureTransaction,()=>({}),voiceDraftHash,document,window,{onLine:true},h,'fragment','handoff','state-actions');
+  const factory=new Function('useEffect','useMemo','useRef','useState','createPortal','VoiceInput','useDeviceRevoked','deviceRevokedMessage','captureApi','canvasPreview','captureTransaction','useCaptureVoice','voiceDraftHash','document','window','navigator','h','Fragment','ItemHandoff','ItemStateActions','workItemTabs','ImagePlus','Trash2','X',...Object.keys(parts),panelJs+';return CapturePanel');
+  const component=factory(useEffect,useMemo,useRef,useState,v=>v,'voice',()=>revoked,'此设备已被撤销，请重新配对',()=>client,async()=>file(),captureTransaction,()=>({}),voiceDraftHash,document,window,{onLine:true},h,'fragment','handoff','state-actions',[{state:'todo',label:'待处理'}],'icon','icon','icon',...Object.values(parts));
   function render(){do{dirty=false;cursor=0;tree=component(props);for(const fn of effects.splice(0))fn();}while(dirty);return tree;}
   const nodes=n=>Array.isArray(n)?n.flatMap(nodes):n&&typeof n==='object'?[n,...nodes(n.props?.children)]:[];
   const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props.children):n??'';
   return {render,nodes:()=>nodes(render()),text:()=>text(render()),revoke(){revoked=true;render();},
-    button(label){return nodes(render()).find(n=>n.type==='button'&&text(n)===label);},
+    button(label){return nodes(render()).find(n=>n.type==='button'&&(n.props['aria-label']??text(n))===label);},
     click(label){const b=this.button(label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled,`disabled ${label}`);b.props.onClick({});render();},
     edit(label,value){const field=nodes(render()).find(n=>n.props?.['aria-label']===label);assert.ok(field&&!field.props.disabled);field.props.onChange({target:{value}});render();},
     select(files){nodes(render()).find(n=>n.type==='input'&&n.props.type==='file').props.onChange({target:{files,value:''}});render();},
@@ -147,5 +148,5 @@ test('panel retains frozen transaction on create timeout and only retries the sa
 });
 test('panel revoked state disables all network actions and displays the pairing instruction',async t=>{
   const f=server(),driver=panelDriver(captureClient(f.send));t.after(()=>driver.stop());driver.render();driver.revoke();
-  assert.match(driver.text(),/此设备已被撤销，请重新配对/);assert.equal(driver.button('保存事项').props.disabled,true);assert.equal(driver.button('从相册选图').props.disabled,true);assert.equal(driver.button('刷新').props.disabled,true);assert.equal(f.calls.length,0);
+  assert.match(driver.text(),/此设备已被撤销，请重新配对/);assert.equal(driver.button('保存事项').props.disabled,true);assert.equal(driver.button('从相册选图').props.disabled,true);assert.equal(f.calls.length,0);
 });

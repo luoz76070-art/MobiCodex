@@ -33,9 +33,22 @@ test('connection card states', () => {
   assert.deepEqual(Object.keys(connectionCardTitles).sort(), ['error', 'none', 'ok', 'testing']);
 });
 test('settings order: connection card, pairing, voice, then 高级 with manual connection, status and diagnostics', () => {
-  const order = ['<ConnectionCard', '<PairingPanel', '<VoiceSettings', '高级</DisclosureSummary>', '<h3>手动连接</h3>', '<h3>电脑状态</h3>', '会话显示诊断（仅 Codex）</DisclosureSummary>'].map(mark => settings.indexOf(mark));
+  const order = ['<ConnectionCard', '<PairingPanel', '<VoiceSettings', 'view === "advanced"', '<h3>手动连接</h3>', '<h3>电脑状态</h3>', '会话显示诊断（仅 Codex）</DisclosureSummary>'].map(mark => settings.indexOf(mark));
   assert.ok(order.every(i => i > 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
+});
+test('#85 every settings page is reachable from the home list, and back returns there before leaving settings', () => {
+  const views = [...settings.match(/type SettingsView = ([^;]+);/)[1].matchAll(/"(\w+)"/g)].map(match => match[1]).filter(view => view !== 'home');
+  assert.deepEqual(views, ['computer', 'notify', 'look', 'voice', 'commands', 'codex', 'advanced']);
+  for (const view of views) {
+    assert.ok(settings.includes(`onClick={() => setView("${view}")}`), `${view} has a row`);
+    assert.ok(settings.includes(`view === "${view}" &&`), `${view} has content`);
+  }
+  assert.match(settings, /useBackLayer\(settingsOpen && view !== "home", showHome, 55\)/, 'above the settings layer (50)');
+  assert.match(settings, /onBack={view === "home" \? onClose : showHome}/);
+  // Pairing text and its result must survive a look at another page.
+  assert.match(settings, /<div className="settings-view" hidden={view !== "computer"}>[^]*?<PairingPanel/);
+  assert.match(settings, /settingsOpen && \(addingComputer \|\| !token\) \? "computer" : "home"/);
 });
 test('no developer jargon in visible settings text; 401 wording no longer claims revocation only', () => {
   for (const jargon of ['Relay endpoint', 'placeholder="Token"', 'Pair phone', '显示或隐藏 token', '打开健康检查', '<span>Relay</span>', '<span>Desktop</span>', 'IPC 可用']) assert.ok(!settings.includes(jargon) && !pairing.includes(jargon), jargon);
@@ -73,7 +86,7 @@ test('the settings back handler consumes back before Agent navigation and leaves
 test('Agent settings callback reaches every header and Codex-only actions are explicit', () => {
   assert.match(agents, /<WorkspaceHeader[^]*?onOpenSettings={onOpenSettings}/);
   assert.match(agents, /selected && agent \? <AgentChat[^]*?key={`\$\{agent.id}:\$\{selected.id}`}/);
-  for (const label of ['运行策略（仅 Codex）', '会话显示诊断（仅 Codex）', '保存刷新（仅 Codex）']) assert.ok(settings.includes(label), label);
+  for (const label of ['Codex 运行策略', '会话显示诊断（仅 Codex）', '保存刷新（仅 Codex）']) assert.ok(settings.includes(label), label);
   assert.match(settings, /disabled={!codex\?\.available \|\| codex.busy}/);
   assert.match(app, /return \(\) => onSettingsTools\(null\)/);
   assert.doesNotMatch(app.slice(app.indexOf('function Workspace')), /settings-sheet|<VoiceSettings/);

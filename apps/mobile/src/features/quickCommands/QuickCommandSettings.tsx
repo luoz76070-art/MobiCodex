@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
 import { defaultQuickCommands, loadQuickCommands, maxQuickCommands, saveQuickCommands } from "./model";
 import { useQuickCommands } from "./useQuickCommands";
 import { QuickCommandEditor } from "./QuickCommandEditor";
@@ -14,22 +15,17 @@ export function QuickCommandSettings() {
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     save(next);
   }
-  return <section className="settings-section quick-command-settings" aria-label="常用指令设置">
-    <h3>常用指令</h3>
-    <p className="setting-description">所有 Agent 共用，仅保存在这台手机。点击填入草稿；长按或右键可编辑。最多 {maxQuickCommands} 条，每条最多 500 字。</p>
-    <ol>{commands.map((text, index) => <li key={`${index}:${text}`}>
+  return <section className="quick-command-settings" aria-label="常用指令设置">
+    <p className="page-note">所有 Agent 共用，仅保存在这台手机。在会话里点一下填入草稿。最多 {maxQuickCommands} 条，每条最多 500 字。</p>
+    {commands.length > 0 && <ol className="page-card">{commands.map((text, index) => <li key={`${index}:${text}`} className="page-item">
       <button type="button" className="quick-command-text" aria-label={`编辑常用指令：${text}`} onClick={() => setEditing(index)}>{text}</button>
-      <div className="quick-command-actions">
-        <button type="button" aria-label={`上移常用指令：${text}`} disabled={index === 0} onClick={() => move(index, -1)}>上移</button>
-        <button type="button" aria-label={`下移常用指令：${text}`} disabled={index === commands.length - 1} onClick={() => move(index, 1)}>下移</button>
-        <button type="button" aria-label={`删除常用指令：${text}`} onClick={() => save(commands.filter((_, i) => i !== index))}>删除</button>
-      </div>
-    </li>)}</ol>
-    <div className="quick-command-actions">
-      <button type="button" disabled={commands.length >= maxQuickCommands} onClick={() => setEditing("new")}>添加指令</button>
-      <button type="button" onClick={() => save(defaultQuickCommands)}>恢复默认</button>
-    </div>
-    {error && <p role="alert">{error}</p>}
+      <button type="button" className="icon-button" aria-label={`上移常用指令：${text}`} disabled={index === 0} onClick={() => move(index, -1)}><ChevronUp size={18} aria-hidden="true" /></button>
+      <button type="button" className="icon-button" aria-label={`下移常用指令：${text}`} disabled={index === commands.length - 1} onClick={() => move(index, 1)}><ChevronDown size={18} aria-hidden="true" /></button>
+      <button type="button" className="icon-button" aria-label={`删除常用指令：${text}`} onClick={() => save(commands.filter((_, i) => i !== index))}><Trash2 size={17} aria-hidden="true" /></button>
+    </li>)}</ol>}
+    <button type="button" className="page-button wide" disabled={commands.length >= maxQuickCommands} onClick={() => setEditing("new")}>添加指令</button>
+    <button type="button" className="page-button quiet wide" onClick={() => save(defaultQuickCommands)}>恢复默认</button>
+    {error && <p className="page-note error" role="alert">{error}</p>}
     {editing !== null && (editing === "new" || commands[editing] !== undefined) && <QuickCommandEditor initial={editing === "new" ? "" : commands[editing]} onClose={() => setEditing(null)}
       onSave={text => {
         const current = loadQuickCommands();

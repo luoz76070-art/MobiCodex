@@ -1,8 +1,20 @@
-.capture-card { overflow-wrap: anywhere; }
-.capture-card input:not([hidden]) { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; }
-.capture-card img { display: block; max-width: 100%; height: auto; }
-.capture-card figure { margin: 12px 0; }
-.capture-card li { margin-block: 8px; }
-.capture-card button { overflow-wrap: anywhere; max-width: 100%; }
-
-.capture-voice-scrim { z-index: 220; }
+.full-page.capture-page { z-index: 210; }
+.capture-fields { display: grid; padding: 0 var(--space-4); }
+.capture-title, .capture-detail { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--space-12) 0; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
+.capture-title { border-bottom: 1px solid color-mix(in srgb, var(--text) 12%, transparent); font-size: var(--font-size-20); font-weight: 600; }
+.capture-title:focus { border-bottom-color: var(--accent); }
+.capture-detail { min-height: 140px; resize: none; field-sizing: content; line-height: 1.6; }
+.capture-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--space-8); }
+.capture-photo, .capture-photo-add { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-12); background: var(--bg-2); }
+.capture-photo img { width: 100%; height: 100%; object-fit: cover; }
+.capture-photo > button { position: absolute; top: 0; right: 0; width: 44px; height: 44px; display: grid; place-items: start end; padding: var(--space-4); border: 0; background: none; color: var(--on-accent); }
+.capture-photo > button svg { box-sizing: content-box; padding: var(--space-4); border-radius: var(--radius-pill); background: var(--scrim-strong); color: #fff; }
+.capture-photo-add { display: grid; place-items: center; border: 1px dashed var(--composer-outline); background: transparent; color: var(--muted); }
+.capture-bar { display: flex; align-items: center; gap: var(--space-8); }
+.capture-bar > span { flex: 1; color: var(--muted); font-size: var(--font-size-13); }
+.capture-bar .icon-button { display: grid; place-items: center; }
+.capture-bar .voice-entry { background: var(--accent); color: var(--on-accent); border-radius: var(--radius-pill); }
+.capture-image { margin: 0; }
+.capture-image img { display: block; max-width: 100%; height: auto; border-radius: var(--radius-12); }
+.capture-image figcaption { margin-top: var(--space-4); color: var(--muted); font-size: var(--font-size-12); overflow-wrap: anywhere; }
+.capture-voice-scrim { z-index: 240; }

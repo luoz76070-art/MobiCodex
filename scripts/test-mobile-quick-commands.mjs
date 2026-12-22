@@ -236,5 +236,5 @@ test('all six Agent pages render the shared row in the composer position and inh
     assert.equal(children[1].type, 'fragment'); assert.equal(children[2].props.className, 'composer');
     f.close();
   }
-  const settings = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8'); assert.match(settings, /settingsOpen && <QuickCommandSettings \/>/);
+  const settings = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8'); assert.match(settings, /view === "commands" && <QuickCommandSettings \/>/);
 });

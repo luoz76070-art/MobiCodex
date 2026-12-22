@@ -26,7 +26,7 @@ test('computer sheet lists immediately, checks each credential independently and
   const requests = [], timers = new Set(), slots = [], recorded = [];
   let cursor = 0, cleanup;
   const ports = {
-    React: m, X: 'i', Check: 'i', Plus: 'i', profileDisplayName: p => p.name,
+    React: m, X: 'i', Check: 'i', Monitor: 'i', Plus: 'i', profileDisplayName: p => p.name,
     useState(value) {
       const index = cursor++; slots[index] ??= value;
       return [slots[index], update => { slots[index] = typeof update === 'function' ? update(slots[index]) : update; }];

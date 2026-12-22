@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
 import ts from 'typescript';
 import { appNavigationFixture, findElement, navigationModel } from './helpers/mobile-navigation-fixture.mjs';
+import { inlineParts, pageParts } from './helpers/page-parts.mjs';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'feedback-model-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({ stdin: { contents: "export * from './apps/mobile/src/features/feedback/model'; export * from './apps/mobile/src/features/feedback/lastError'; export * from './apps/mobile/src/features/feedback/queue'; export * from './apps/mobile/src/features/intake/feedback'; export { shareText } from './apps/mobile/src/features/intake/plugin'; export { Capacitor } from '@capacitor/core';", resolveDir: process.cwd(), loader: 'ts' },
@@ -121,12 +122,12 @@ function uiDriver(name,props,overrides={},source=ui) {
     document:{hidden:false,activeElement:null,addEventListener(){},removeEventListener(){}},navigator:{onLine:true,userAgent:'Android 16; TestPhone Build/TEST; wv)'},HTMLElement:class{},
     appVersionName:'0.3.1',appVersionCode:42,
     observeFeedbackErrors:()=>()=>{},relayAuthorization:()=>({isRevoked:()=>false,subscribe:()=>()=>{}}),buildUrl:(_endpoint,route)=>route,
-    useCaptureVoice:()=>({}),VoiceInput:'VoiceInput',X:'X',Fragment:'Fragment',createPortal:child=>child,useBackLayer:(open,close,priority)=>{layers.push({open,close,priority});},
+    useCaptureVoice:()=>({}),VoiceInput:'VoiceInput',X:'X',Check:'icon',CircleAlert:'icon',Clock:'icon',Minus:'icon',formatListTime:()=>'',Fragment:'Fragment',createPortal:child=>child,useBackLayer:(open,close,priority)=>{layers.push({open,close,priority});},
     useState(value){const i=cursor++;slots[i]??={value:typeof value==='function'?value():value};return[slots[i].value,next=>{const value=typeof next==='function'?next(slots[i].value):next;dirty||=value!==slots[i].value;slots[i].value=value;}];},
     useRef(value){return slots[cursor++]??={current:value};},useMemo(action,dependencies){const i=cursor++,old=slots[i];if(!old||dependencies.some((value,j)=>value!==old.dependencies[j]))slots[i]={value:action(),dependencies};return slots[i].value;},
     useEffect(setup,dependencies){const i=cursor++,old=slots[i];if(!old||dependencies.some((value,j)=>value!==old.dependencies[j]))effects.push(()=>{old?.cleanup?.();slots[i]={dependencies,cleanup:setup()};});},
     apiGet:async()=>({items:[]}),apiPost:async(_url,_token,value)=>receipt(value),apiDelete:async()=>({ok:true}),...overrides};
-  const h=(type,props,...children)=>({type,props:{...props,children}});deps.h=h;
+  const h=inlineParts((type,props,...children)=>({type,props:{...props,children}}),['FeedbackRow']);Object.assign(deps,pageParts(h),{h},overrides);
   const Component=new Function(...Object.keys(deps),source+`; return ${name};`)(...Object.values(deps));
   function render(){let attempts=0;do{if(++attempts>20)throw new Error('feedback UI did not settle');dirty=false;cursor=0;tree=Component(props);for(const run of effects.splice(0))run();}while(dirty);return tree;}
   const nodes=node=>Array.isArray(node)?node.flatMap(nodes):node&&typeof node==='object'?[node,...nodes(node.props?.children)]:[];
@@ -156,7 +157,7 @@ test('feedback sheet uses raw voice input, keeps form on persistence failure and
   f.button('提交反馈').props.onClick();f.button('正在保存…').props.onClick();assert.equal(calls,1);release();await f.settle();
   assert.match(f.text(),/storage full/);assert.equal(f.find(node=>node.type==='textarea').props.value,'语音描述');
   fail=false;f.button('提交反馈').props.onClick();await f.settle();assert.equal(calls,2);assert.equal(sent[0].clientId,sent[1].clientId);assert.equal(f.find(node=>node.type==='textarea').props.value,'');
-  assert.equal(f.layers.at(-1).priority,215);assert.equal(f.timers.size,1);
+  assert.equal(f.layers.filter(layer=>layer.open).at(-1).priority,215);assert.equal(f.timers.size,1);
 });
 test('offline feedback is persisted and retried on resume using the same UUID; cleanup removes listeners and timers',async t=>{
   const storage=memoryQueue(),payload=input();await queue(storage,'scope-a',payload);let calls=0;
@@ -344,7 +345,7 @@ test('a GitHub target needs a preview first; confirming sends the previewed text
   const props = { scope: 'scope-a', endpoint: 'synthetic', token: 'synthetic', options: { text: '返回后看不到会话' }, context, queued: [], revision: 0, storageError: '', close() {}, submit: async value => { sent.push(value); } };
   const f = uiDriver('FeedbackSheet', props, { apiGet: targetRoutes([filed]), apiPost: async (route, _token, value) => { posts.push([route, value]); return preview; } });
   t.after(() => f.stop()); await f.settle();
-  assert.equal(f.find(node => node.type === 'select').props.value, 'mobicodex'); assert.ok(f.text().includes('只存到电脑')); assert.match(f.text(), /会先预览/);
+  assert.equal(f.find(node => node.type === 'select').props.value, 'mobicodex'); assert.ok(f.text().includes('只存到电脑')); assert.match(f.text(), /提交前先给你预览/);
   assert.equal(f.button('提交反馈'), undefined);
   const link = f.find(node => node.type === 'a'); assert.equal(link.props.href, `https://github.com/${repo}/issues/5`); assert.equal(link.props.children.join(''), '已提交 #5');
   f.button('预览').props.onClick(); await f.settle();
@@ -365,7 +366,7 @@ test('"computer only" skips the preview, an older computer without targets keeps
   assert.equal(sent.length, 1); assert.equal('target' in sent[0], false);
   const old = uiDriver('FeedbackSheet', props, { apiGet: async route => { if (route === '/api/feedback/targets') throw Object.assign(new Error('not found'), { status: 404 }); return { items: [] }; } });
   t.after(() => old.stop()); await old.settle();
-  assert.equal(old.find(node => node.type === 'select'), undefined); assert.match(old.text(), /不会直接发布到 GitHub/); assert.ok(old.button('提交反馈'));
+  assert.equal(old.find(node => node.type === 'select'), undefined); assert.match(old.text(), /不会发到 GitHub/); assert.ok(old.button('提交反馈'));
   const offline = uiDriver('FeedbackSheet', props, { apiGet: targetRoutes(), apiPost: async () => assert.fail('offline') }); t.after(() => offline.stop());
   await offline.settle(); offline.deps.navigator.onLine = false; offline.button('预览').props.onClick(); await offline.settle();
   assert.match(offline.text(), /预览要连着电脑/); assert.equal(sent.length, 1); assert.ok(offline.find(node => node.type === 'textarea'));
@@ -379,21 +380,26 @@ test('a computer that offers it lets the phone add a repo, which is then chosen;
     apiPost: async (route, _token, value) => { posts.push([route, value]); return { target: added }; },
     apiDelete: async route => { deletes.push(route); return { ok: true }; } });
   t.after(() => f.stop()); await f.settle();
-  assert.equal(f.find(node => node.type === 'select'), undefined); assert.match(f.text(), /也可以添加 GitHub 仓库/);
+  assert.equal(f.find(node => node.type === 'select'), undefined);
+  // The repo list is a page of its own; back returns to the form.
+  const back = () => { f.render(); const layer = f.layers.at(-1); assert.equal(layer.priority, 216); assert.equal(layer.open, true); layer.close(); f.render(); };
   f.button('添加 GitHub 仓库').props.onClick(); f.render();
   const input = label => f.find(node => node.type === 'input' && node.props['aria-label'] === label);
   assert.equal(f.button('添加仓库').props.disabled, true, 'nothing to add yet');
   input('GitHub 仓库').props.onChange({ target: { value: ' https://github.com/example-owner/tools ' } }); input('显示名称').props.onChange({ target: { value: '工具' } }); f.render();
   f.button('添加仓库').props.onClick(); await f.settle();
   assert.deepEqual(posts, [['/api/feedback/targets', { repo: 'https://github.com/example-owner/tools', label: '工具' }]]);
-  assert.equal(f.find(node => node.type === 'select').props.value, 'tools'); assert.match(f.text(), /已添加 example-owner\/tools/);
+  assert.match(f.text(), /已添加 example-owner\/tools/);
   assert.equal(input('GitHub 仓库').props.value, ''); assert.ok(f.text().includes('example-owner/tools · 私有'));
+  back(); assert.equal(f.find(node => node.type === 'select').props.value, 'tools');
   assert.ok(f.button('预览'), 'a repo is chosen, so the text is previewed first');
+  f.button('管理 GitHub 仓库').props.onClick(); f.render();
   f.button('删除').props.onClick(); f.render(); assert.deepEqual(deletes, [], 'the first tap only asks');
   f.button('确认删除').props.onClick(); await f.settle();
   assert.deepEqual(deletes, ['/api/feedback/targets/tools']);
-  assert.equal(f.find(node => node.type === 'select'), undefined); assert.ok(f.button('提交反馈')); assert.match(f.text(), /已从列表里删掉 example-owner\/tools/);
-  f.button('收起仓库管理').props.onClick(); f.render(); assert.equal(input('GitHub 仓库'), undefined);
+  assert.match(f.text(), /已从列表里删掉 example-owner\/tools/);
+  back(); assert.equal(input('GitHub 仓库'), undefined);
+  assert.equal(f.find(node => node.type === 'select'), undefined); assert.ok(f.button('提交反馈'));
 });
 test('the computer\'s reason is shown in fixed words; fixed repos have no delete; older computers offer no management', async t => {
   const fixed = { id: 'mobicodex', label: 'MobiCodex', repo: 'example-owner/example-repo', public: true, removable: false };

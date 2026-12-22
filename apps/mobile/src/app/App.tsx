@@ -262,7 +262,6 @@ export function App() {
     catch (error) { throw inboxFailure(error); }
     signal.throwIfAborted();
     rememberClipboard(window.localStorage, body.text);
-    setInboxSheet(null);
     inboxSaved(saved);
   }, [connection, inboxSaved]);
   const loadInboxHistory = useCallback(async (signal: AbortSignal) => {
@@ -306,7 +305,7 @@ export function App() {
       <button type="button" className="text-action" onClick={() => { dismissClipboard(clipboardLinkOffer); setInboxSheet({ text: clipboardLinkOffer }); }}>附要求</button>
       <button type="button" className="text-action" onClick={() => dismissClipboard(clipboardLinkOffer)}>忽略</button>
     </SystemNotice>}
-    {inboxNotice && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}
+    {inboxNotice && !inboxSheet && <SystemNotice error={inboxNotice.error}>{inboxNotice.text}
       {inboxNotice.view && <button type="button" className="text-action" onClick={() => { setInboxNotice(null); setInboxSheet({ text: "", history: true }); }}>查看</button>}
       {withdrawTarget && <button type="button" className="text-action" onClick={() => withdrawInbox(withdrawTarget)}>撤回</button>}
     </SystemNotice>}
@@ -334,7 +333,7 @@ export function App() {
         <button type="button" className="action-button" onClick={recoveredVoice.dismiss}>关闭提示</button>
       </section></div>, document.body)}</BackLayer>
     {inboxSheet && createPortal(<InboxSheet computer={profileDisplayName(connection)} initialText={inboxSheet.text} onSave={saveInbox}
-      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} onClose={() => setInboxSheet(null)} />, document.body)}
+      onPaste={clipboardReadSupported() ? readClipboard : undefined} loadHistory={loadInboxHistory} onDelete={deleteInbox} focusHistory={inboxSheet.history} notice={inboxNotice} onWithdraw={withdrawTarget && (() => withdrawInbox(withdrawTarget))} onClose={() => setInboxSheet(null)} />, document.body)}
     {knowledgeOpen && createPortal(<KnowledgeSheet computer={profileDisplayName(connection)} endpoint={normalizeEndpoint(connection.endpoint)} token={connection.token} scope={scope} onClose={() => setKnowledgeOpen(false)} />, document.body)}</ProductRemoteShell></BackLayersContext.Provider>;
 }
 
@@ -464,7 +463,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
   }, [threads, query, sourceFilter, threadRange, selected?.id, threadState]);
   const groupedFiltered = useMemo(() => groupThreadsByProject(filtered), [filtered]);
 
-  const workspaceTitle = selected?.threadName || (isNewThread ? "新线程" : "MobiCodex");
+  const workspaceTitle = selected?.threadName || (isNewThread ? "新线程" : "Codex");
   const workspaceCwd = selected?.cwd || (isNewThread ? activeRuntime.newThreadCwd : undefined);
   const workspaceProject = workspaceCwd ? projectGroupLabel(workspaceCwd) : "";
   const workspaceConnectionLabel = connectionState === "ok" ? "已连接" : connectionState === "testing" ? "正在连接" : connectionState === "error" ? "连接不上" : "未连接";
@@ -1793,7 +1792,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       {projectPicker !== null && createPortal(<NewThreadProjectPicker endpoint={endpoint} token={token} initialCwd={projectPicker} notice={isNewThread ? activeRuntime.lastTurnError : undefined}
         onChoose={cwd => chooseNewThreadProject(cwd)} onCancel={() => chooseNewThreadProject(null)} />, document.body)}
       {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onInbox={saveIntakeToInbox} onCancel={cancelIntakeShare} />, document.body)}
-      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle="Codex" project={workspaceProject}
+      <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={selected || isNewThread ? "Codex" : "选一个线程，或新建"} project={workspaceProject}
         connection={{ label: workspaceConnectionLabel, state: connectionState }} leading="menu" leadingLabel="打开线程列表"
         onLeading={() => setSidebarOpen(true)} onSwitchAgent={onOpenAgents} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />
 

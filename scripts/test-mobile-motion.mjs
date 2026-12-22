@@ -42,7 +42,8 @@ test('approval decisions: confirm for allow, warn for decline/cancel, in Codex c
 });
 test('settings has a switch to turn haptics off', async () => {
   const settings = await fs.readFile('apps/mobile/src/app/GlobalSettings.tsx', 'utf8');
-  assert.match(settings, /role="switch" aria-label="发送和审批时轻微震动" aria-checked={haptics}/);
+  assert.match(settings, /<SwitchRow title="发送和审批时轻微震动" checked={haptics}/);
+  assert.match(await fs.readFile('apps/mobile/src/shared/Page.tsx', 'utf8'), /role="switch" aria-label={label} aria-checked={checked}/);
   assert.match(settings, /useState\(hapticsEnabled\)/);
 });
 test('motion: messages and cards rise in, sheets slide both ways, reduced motion shortens everything', () => {

@@ -1,5 +1,5 @@
-import { DisclosureSummary } from "../../shared/DisclosureSummary";
 import { useEffect, useRef, useState } from "react";
+import { PageSwitch } from "../../shared/Page";
 import { voiceApi } from "./api";
 import { voiceError, type VoiceConfig } from "./model";
 
@@ -7,7 +7,7 @@ import { voiceContextEnabled, setVoiceContextEnabled } from "./preferences";
 import { VoiceHistory } from "./VoiceHistory";
 
 export function VoiceSettings({ endpoint, token }: { endpoint: string; token: string }) {
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [config, setConfig] = useState<VoiceConfig | null>(null), [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [region, setRegion] = useState<"cn" | "sg">("cn"), [workspace, setWorkspace] = useState("");
@@ -16,8 +16,12 @@ export function VoiceSettings({ endpoint, token }: { endpoint: string; token: st
   const [deepseekBaseUrl, setDeepseekBaseUrl] = useState(""), [deepseekModel, setDeepseekModel] = useState("");
   const [useContext, setUseContext] = useState(voiceContextEnabled);
   const current = useRef<AbortController | null>(null);
-  useEffect(() => () => current.current?.abort(), []);
-  useEffect(() => { if (!open) { current.current?.abort(); setQwenKey(""); setDeepseekKey(""); } }, [open]);
+  // The page mounts when it opens and unmounts when it closes, which also drops typed keys.
+  useEffect(() => {
+    void run();
+    return () => current.current?.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per opening
+  }, []);
 
   async function run(patch?: Parameters<ReturnType<typeof voiceApi>["configure"]>[0]) {
     if (current.current && !current.current.signal.aborted && busy) return;
@@ -35,15 +39,10 @@ export function VoiceSettings({ endpoint, token }: { endpoint: string; token: st
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
-  return <details className="settings-disclosure voice-settings" open={open} onToggle={event => {
-    const expanded = event.currentTarget.open; setOpen(expanded);
-    if (expanded) void run(); else { current.current?.abort(); setBusy(false); }
-  }}>
-    <DisclosureSummary>语音与提示词</DisclosureSummary>
+  return <div className="voice-settings">
     <p className="setting-description">百炼 Qwen-ASR 转文字，DeepSeek 整理提示词。Key 保存在当前电脑网关，仅此配对设备使用；留空保留已有配置。</p>
-    <label>识别时参考当前会话（项目名、标题、文件名）
-      <button type="button" className="action-button" role="switch" aria-label="识别时参考当前会话（项目名、标题、文件名）" aria-checked={useContext} onClick={() => { const next = !useContext; setVoiceContextEnabled(next); setUseContext(next); }}>{useContext ? "已开启" : "已关闭"}</button>
-    </label>
+    <div className="setting-switch"><span>识别时参考当前会话（项目名、标题、文件名）</span>
+      <PageSwitch label="识别时参考当前会话（项目名、标题、文件名）" checked={useContext} onChange={() => { const next = !useContext; setVoiceContextEnabled(next); setUseContext(next); }} /></div>
     <p className="setting-description">开启后，项目名、会话标题和近期文件名会发给语音识别服务商；不发送完整路径或消息正文。关闭立即生效。</p>
     <VoiceHistory />
     {busy && <p role="status">正在处理配置…</p>}
@@ -73,7 +72,7 @@ export function VoiceSettings({ endpoint, token }: { endpoint: string; token: st
     {error && <p className="setting-description" role="alert">{error}</p>}
     {notice && <p className="setting-description" role="status">{notice}</p>}
     {!config && !busy && <button className="action-button" type="button" onClick={() => void run()}>重新读取语音配置</button>}
-  </details>;
+  </div>;
 }
 
 function defaultQwenUrl(region: "cn" | "sg") {

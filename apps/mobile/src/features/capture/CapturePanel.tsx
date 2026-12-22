@@ -3,31 +3,41 @@ import { ItemStateActions } from '../handoff/ItemStateActions';
 import type { HandoffTarget } from '../../../../../shared/handoff';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ImagePlus, Trash2, X } from 'lucide-react';
 import type { WorkItem, WorkItemResponse } from '../../../../../shared/workItem';
+import { FullPage, Page, PageCard, PageRow } from '../../shared/Page';
+import { workItemTabs } from '../workItems/model';
 import { voiceDraftHash } from '../voice/recovery';
 import { VoiceInput } from '../voice/VoiceInput';
 import { useDeviceRevoked } from '../connection/useDeviceRevoked';
 import { deviceRevokedMessage } from '../connection/authorization';
-import { captureApi, canvasPreview, captureTransaction, type CaptureList, type CaptureTransaction } from './model';
+import { captureApi, canvasPreview, captureTransaction, type CaptureTransaction } from './model';
 import { useCaptureVoice } from './useCaptureVoice';
 import './capture.css';
 
 type CaptureInitialDraft = { key: string; detail: string; files: File[] };
 type TextShareTransaction = { uid: string; mutationId: string; storeId: string | null; title: string; detail: string; posted: boolean; confirmed: boolean };
 type Props = { initialDraft?: CaptureInitialDraft; itemUid?: string | null; onOpenTarget: (target: HandoffTarget) => void; endpoint: string; token: string; scope: string; open: boolean; onClose: () => void };
+/** A chosen photo before it is saved; the preview URL lives as long as the tile. */
+function PhotoTile({ file, disabled, onRemove }: { file: File; disabled: boolean; onRemove: () => void }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => { const url = URL.createObjectURL(file); setSrc(url); return () => URL.revokeObjectURL(url); }, [file]);
+  return <div className="capture-photo">{src && <img src={src} alt={file.name} />}<button type="button" aria-label={`移除 ${file.name}`} disabled={disabled} onClick={onRemove}><X size={14} aria-hidden="true" /></button></div>;
+}
+/** New work item, or one saved card with its state, images and handoff. */
 export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, scope, open, onClose, onOpenTarget }: Props) {
   const [online, setOnline] = useState(() => navigator.onLine);
   const [draftId, setDraftId] = useState(() => crypto.randomUUID());
   const currentDraft = useRef({ draftId, detail: '', writable: false });
   const [title, setTitle] = useState(''), [detail, setDetail] = useState(''), [raw, setRaw] = useState<string | null>(null), [files, setFiles] = useState<File[]>([]);
-  const [item, setItem] = useState<WorkItem | null>(null), [list, setList] = useState<CaptureList | null>(null);
+  const [item, setItem] = useState<WorkItem | null>(null);
   const [images, setImages] = useState<{ id: string; src: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const appliedInitialDrafts = useRef(new Set<string>());
   const textShare = useRef(false);
   const revoked = useDeviceRevoked(endpoint, token);
   const lifetime = useRef(new AbortController()), api = useMemo(() => captureApi(endpoint, token, () => lifetime.current.signal), [endpoint, token]);
-  const tx = useRef<CaptureTransaction | TextShareTransaction | null>(null), working = useRef(false), card = useRef<HTMLElement | null>(null), input = useRef<HTMLInputElement | null>(null);
+  const tx = useRef<CaptureTransaction | TextShareTransaction | null>(null), working = useRef(false), input = useRef<HTMLInputElement | null>(null);
   const pending = useRef<{ kind: 'edit' | 'delete'; uid: string; mutationId: string; expectedRevision: number; title: string; detail: string } | null>(null);
   currentDraft.current = { draftId, detail, writable: !tx.current && !item };
   const voice = useCaptureVoice(`capture:${scope}:${draftId}`, endpoint, token, async (text, record) => {
@@ -42,11 +52,6 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     const network = () => setOnline(navigator.onLine); window.addEventListener('online', network); window.addEventListener('offline', network);
     return () => { lifetime.current.abort(); window.removeEventListener('online', network); window.removeEventListener('offline', network); };
   }, [lifetime]);
-  useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null; card.current?.focus();
-    return () => previous?.focus();
-  }, [open]);
   async function run(action: () => Promise<void>) {
     if (working.current || !connected) { if (!connected) setError(revoked ? deviceRevokedMessage : '需要连接电脑'); return; }
     working.current = true; setBusy(true); setError(''); setNotice('');
@@ -64,10 +69,6 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
   }
   function show(value: WorkItem) { setItem(value); setTitle(value.title); setDetail(value.detail); setRaw(value.capture?.rawTranscript ?? null); setFiles([]); setImages([]); }
   function reset() { setDraftId(crypto.randomUUID()); setItem(null); setTitle(''); setDetail(''); setRaw(null); setFiles([]); setImages([]); tx.current = null; pending.current = null; textShare.current = false; setNotice(''); setError(''); }
-  async function refresh(append = false) {
-    const page = await api.list(append ? list?.nextCursor ?? undefined : undefined);
-    setList(previous => append && previous?.storeId === page.storeId ? { ...page, items: [...previous.items, ...page.items] } : page);
-  }
   async function save() {
     if (item) {
       pending.current ??= { kind: 'edit', uid: item.uid, mutationId: crypto.randomUUID(), expectedRevision: item.revision, title: title.trim() || item.title, detail };
@@ -96,13 +97,12 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
       }
       show(saved.item); tx.current = null; textShare.current = false; setNotice('事项已保存 · 待处理');
     }
-    await refresh();
   }
   async function remove() {
     if (!item) return;
     pending.current ??= { kind: 'delete', uid: item.uid, mutationId: crypto.randomUUID(), expectedRevision: item.revision, title, detail };
     const p = pending.current; if (p.kind !== 'delete') throw new Error('请先重试保存或刷新卡片');
-    await api.remove(p.uid, { mutationId: p.mutationId, expectedRevision: p.expectedRevision }); reset(); await refresh(); setNotice('捕获卡已删除');
+    await api.remove(p.uid, { mutationId: p.mutationId, expectedRevision: p.expectedRevision }); reset(); setNotice('捕获卡已删除');
   }
   async function evidence() {
     if (!item?.capture) return;
@@ -129,21 +129,26 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     setFiles(current => [...current, ...initialDraft.files]);
   }, [open, itemUid, item, initialDraft]);
   const controlsDisabled = busy || !connected;
+  const leave = () => { if (!busy) onClose(); };
+  const edited = Boolean(item && (title !== item.title || detail !== item.detail));
+  const choosePhotos = () => input.current?.click();
+  const saveLabel = tx.current ? '重试保存并核对' : item ? '保存修改' : '保存事项';
   return <>
-    {open && createPortal(<div className="handoff-scrim"><section ref={card} tabIndex={-1} className="handoff-card capture-card" role="dialog" aria-modal="true" aria-labelledby="capture-title" onKeyDown={event => {
-      if (event.key === 'Escape' && !busy) onClose();
-      if (event.key !== 'Tab') return;
-      const nodes = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not([hidden]):not(:disabled)'));
-      const first = nodes[0], last = nodes.at(-1);
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === card.current)) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }}>
-      <h2 id="capture-title">{item ? '捕获事项' : '新建事项'}</h2>
-      <p>文字、图片和原始转写保留为独立事项，保存后为待处理。</p>
-      {!connected && <p role="alert">{revoked ? deviceRevokedMessage : '需要连接电脑'}</p>}
-      <label>标题<input aria-label="事项标题" value={title} disabled={locked || !connected} onChange={e => setTitle(e.target.value)} placeholder="留空使用默认标题" /></label>
-      <label>说明<textarea aria-label="事项说明" value={detail} disabled={locked || !connected} onChange={e => setDetail(e.target.value)} rows={5} /></label>
-      {raw !== null && <details><summary>原始转写（保留原文）</summary><textarea aria-label="事项原始转写" readOnly value={raw} rows={4} /></details>}
+    {open && createPortal(<FullPage label={item ? '事项' : '新建事项'} className="capture-page" onClose={leave}>
+      <Page title={item ? '事项' : '新建事项'} subtitle={item ? workItemTabs.find(tab => tab.state === item.state)?.label : '保存后可以再交给 Agent'} onClose={leave}
+        action={<button type="button" className="page-button" aria-label={saveLabel} disabled={controlsDisabled || pending.current?.kind === 'delete'} onClick={() => void run(save)}>{busy ? '处理中…' : tx.current ? '重试保存' : '保存'}</button>}
+        footer={!item && <div className="capture-bar">
+          <button type="button" className="icon-button" aria-label="从相册选图" disabled={locked || !connected} onClick={choosePhotos}><ImagePlus size={22} aria-hidden="true" /></button>
+          <span>{!locked && connected ? '也可以点麦克风说' : ''}</span>
+          {!locked && connected && <VoiceInput capture onCapture={setRaw} endpoint={endpoint} token={token} draft={detail} onDraft={setDetail} scope={`capture:${scope}:${draftId}`} thread={`capture:${draftId}`} recovery={voice} />}
+        </div>}>
+      {!connected && <p className="page-note error" role="alert">{revoked ? deviceRevokedMessage : '需要连接电脑'}</p>}
+      {notice && <p className="page-note" role="status">{notice}</p>}{error && <p className="page-note error" role="alert">{error}</p>}
+      {tx.current && !tx.current.confirmed && <p className="page-note">当前保存内容已固定，请重试同一事项；关闭应用后未确认内容无法恢复。</p>}
+      <div className="capture-fields">
+        <input className="capture-title" aria-label="事项标题" value={title} disabled={locked || !connected} onChange={e => setTitle(e.target.value)} placeholder="标题（不填就用默认标题）" />
+        <textarea className="capture-detail" aria-label="事项说明" value={detail} disabled={locked || !connected} onChange={e => setDetail(e.target.value)} rows={6} placeholder="说明" />
+      </div>
       {!item && <>
         <input ref={input} hidden type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => {
           const selected = Array.from(event.target.files ?? []); event.target.value = '';
@@ -151,34 +156,26 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
           if (selected.some(f => !['image/jpeg','image/png','image/webp'].includes(f.type) || f.size > 25 * 1024 * 1024)) { setError('只支持25MiB以内的静态 JPEG、PNG、WebP'); return; }
           setFiles(current => [...current, ...selected]);
         }} />
-        <div className="handoff-actions"><button disabled={locked || !connected} onClick={() => input.current?.click()}>从相册选图</button>
-          {!locked && connected && <VoiceInput capture onCapture={setRaw} endpoint={endpoint} token={token} draft={detail} onDraft={setDetail} scope={`capture:${scope}:${draftId}`} thread={`capture:${draftId}`} recovery={voice} />}</div>
-        <ul>{files.map((file,index) => <li key={index}>{file.name} <button disabled={locked} onClick={() => setFiles(current => current.filter((_,i) => i !== index))}>移除</button></li>)}</ul>
+        {files.length > 0 && <div className="capture-photos">{files.map((file, index) => <PhotoTile key={index} file={file} disabled={locked} onRemove={() => setFiles(current => current.filter((_, i) => i !== index))} />)}
+          <button type="button" className="capture-photo-add" aria-label="再加一张图" disabled={locked || !connected} onClick={choosePhotos}><ImagePlus size={22} aria-hidden="true" /></button></div>}
       </>}
-      {item && <><p>状态：{{ todo: '待处理', in_progress: '进行中', to_verify: '待验证', done: '完成', returned: '退回' }[item.state]}</p>
-        <ItemStateActions item={item} send={api.request} disabled={controlsDisabled || locked} onItem={setItem} />
-        {item.capture?.assetsPurgedAt ? <p>图片已按保留期从电脑上清理，文字仍然保留。</p> : <>
-        <button disabled={controlsDisabled} onClick={() => void run(evidence)}>查看图片预览</button>
-        <ul>{item.assets.map(a => <li key={a.id}><button disabled={controlsDisabled} onClick={() => void run(async () => {
-          const value = await api.image(a.id); setImages([{ id: a.id, src: `data:${value.asset.mimeType};base64,${value.dataBase64}`, label: `${a.fileName}（原图，方向 ${value.asset.orientation}）` }]);
-        })}>{a.fileName} · 查看原图</button></li>)}</ul></>}</>}
-      {images.map(image => <figure key={image.id}><img src={image.src} alt={image.label} /><figcaption>{image.label}</figcaption></figure>)}
-      {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
-      {tx.current && !tx.current.confirmed && <p>当前保存内容已固定，请重试同一事项；关闭应用后未确认内容无法恢复。</p>}
-      {item && <ItemHandoff key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked || title !== item.title || detail !== item.detail} onItem={setItem} onOpenTarget={onOpenTarget} />}
-      {item && (title !== item.title || detail !== item.detail) && <p>交接前请先保存修改。</p>}
-      <div className="handoff-actions">
-        <button disabled={busy} onClick={() => onClose()}>关闭</button>
-        <button disabled={controlsDisabled || pending.current?.kind === 'delete'} className="primary-button" onClick={() => void run(save)}>{busy ? '处理中…' : tx.current ? '重试保存并核对' : item ? '保存修改' : '保存事项'}</button>
-        {item?.everDispatched && <button disabled>已交给 Agent，删除会让对方读不到图片</button>}
-        {item?.capture && !item.everDispatched && item.state === 'todo' && item.currentAttempt.delivery === 'none' && <button disabled={controlsDisabled || pending.current?.kind === 'edit'} onClick={() => { if (pending.current?.kind === 'delete' || window.confirm('删除这张尚未派发的捕获卡？')) void run(remove); }}>删除事项</button>}
-        {!tx.current && <button disabled={busy || Boolean(pending.current)} onClick={reset}>新建另一张</button>}
-        {tx.current && !tx.current.posted && <button disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
-        {pending.current && item && <button disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setItem(value.item); setNotice('已刷新版本；你的标题和说明仍保留，请核对后再保存'); })}>刷新版本并核对</button>}
-      </div>
-      <details onToggle={event => { if (event.currentTarget.open && !list && !working.current && connected) void run(() => refresh()); }}><summary>已有事项</summary><button disabled={controlsDisabled || locked} onClick={() => void run(() => refresh())}>刷新</button>
-        <ul>{list?.items.map(saved => <li key={saved.uid}><button disabled={controlsDisabled || locked} onClick={() => void run(async () => show((await api.get(saved.uid)).item))}>{saved.title}</button></li>)}</ul>
-        {list?.nextCursor && <button disabled={controlsDisabled || locked} onClick={() => void run(() => refresh(true))}>加载更多</button>}</details>
-    </section></div>, document.body)}
+      {raw !== null && <PageCard className="page-details"><details><summary className="page-row"><span className="page-row-main">由语音整理，看原话</span></summary><textarea aria-label="事项原始转写" readOnly value={raw} rows={4} /></details></PageCard>}
+      {item && <PageCard className="handoff-panel"><ItemStateActions item={item} send={api.request} disabled={controlsDisabled || locked} onItem={setItem} /></PageCard>}
+      {item?.capture?.assetsPurgedAt ? <p className="page-note">图片已按保留期从电脑上清理，文字仍然保留。</p>
+        : item && item.assets.length > 0 && <><div className="page-group-title"><h2>图片</h2></div><PageCard>
+          {item.capture && <PageRow disabled={controlsDisabled} onClick={() => void run(evidence)}>查看图片预览</PageRow>}
+          {item.assets.map(a => <PageRow key={a.id} disabled={controlsDisabled} trailing="查看原图" onClick={() => void run(async () => {
+            const value = await api.image(a.id); setImages([{ id: a.id, src: `data:${value.asset.mimeType};base64,${value.dataBase64}`, label: `${a.fileName}（原图，方向 ${value.asset.orientation}）` }]);
+          })}>{a.fileName}</PageRow>)}</PageCard></>}
+      {images.map(image => <figure className="capture-image" key={image.id}><img src={image.src} alt={image.label} /><figcaption>{image.label}</figcaption></figure>)}
+      {item && <PageCard className="handoff-panel"><ItemHandoff key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked || edited} onItem={setItem} onOpenTarget={onOpenTarget} />
+        {edited && <p>交接前请先保存修改。</p>}</PageCard>}
+      {tx.current && !tx.current.posted && <button type="button" className="page-button quiet wide" disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
+      {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setItem(value.item); setNotice('已刷新版本；你的标题和说明仍保留，请核对后再保存'); })}>刷新版本并核对</button>}
+      {item && !tx.current && <button type="button" className="page-button quiet wide" disabled={busy || Boolean(pending.current)} onClick={reset}>新建另一张</button>}
+      {item?.everDispatched && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
+      {item?.capture && !item.everDispatched && item.state === 'todo' && item.currentAttempt.delivery === 'none' && <button type="button" className="page-button danger wide" aria-label="删除事项" disabled={controlsDisabled || pending.current?.kind === 'edit'} onClick={() => { if (pending.current?.kind === 'delete' || window.confirm('删除这张尚未派发的捕获卡？')) void run(remove); }}><Trash2 size={18} aria-hidden="true" />删除事项</button>}
+      </Page>
+    </FullPage>, document.body)}
   </>;
 }

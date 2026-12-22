@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Plus, X } from "lucide-react";
+import { Check, ChevronDown, Monitor, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackLayer } from "../../shared/BackLayers";
@@ -67,15 +67,16 @@ function ComputerSheet({ manager, onSelect, onAdd, close }: Props & { close: () 
     catch (caught) { setError(toFriendlyFetchError(caught)); setBusy(false); }
   }
   return <div className="voice-scrim" onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <section className="voice-sheet" role="dialog" aria-modal="true" aria-label="选择电脑">
+    <section className="voice-sheet page-sheet" role="dialog" aria-modal="true" aria-label="选择电脑">
       <header><strong>选择电脑</strong><button className="icon-button" aria-label="关闭" onClick={close}><X size={18} /></button></header>
-      {manager.profiles.map(profile => <button type="button" key={profile.id} className="computer-option" disabled={busy}
+      <div className="page-card">{manager.profiles.map(profile => <button type="button" key={profile.id} className="page-row computer-option" disabled={busy}
         aria-pressed={profile.id === manager.active.id} onClick={() => void select(profile.id)}>
-        <span>{profileDisplayName(profile)}</span><small>{status[profile.id] ?? "检测中"}</small>
-        {profile.id === manager.active.id && <Check size={18} />}
-      </button>)}
-      {error && <p role="alert">{error}</p>}
-      <button type="button" className="computer-option" disabled={busy} onClick={() => { close(); onAdd(); }}><Plus size={18} />添加电脑</button>
+        <Monitor size={20} aria-hidden="true" />
+        <span className="page-row-main"><strong>{profileDisplayName(profile)}</strong><small className={`computer-state${status[profile.id] === "在线" ? " online" : ""}`}>{status[profile.id] ?? "检测中"}</small></span>
+        {profile.id === manager.active.id && <Check size={20} aria-label="当前电脑" />}
+      </button>)}</div>
+      {error && <p className="page-note error" role="alert">{error}</p>}
+      <div className="page-card"><button type="button" className="page-row computer-option" disabled={busy} onClick={() => { close(); onAdd(); }}><Plus size={20} aria-hidden="true" />添加电脑</button></div>
     </section>
   </div>;
 }
