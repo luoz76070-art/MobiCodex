@@ -30,7 +30,7 @@ MobiCodex/
 - `main.tsx`：只负责挂载 React 和全局样式。
 - `app/`：App 编排、导航、全局设置、会话目标和类型。
 - `features/`：
-  - 会话和 Agent：`agents/`（选择 Agent、各 Agent 的工作区和会话列表）、`chat/`（消息与渲染）、`threads/`、`handoff/`。
+  - 会话和 Agent：`agents/`（首页、各 Agent 的工作区和会话列表）、`chat/`（消息与渲染）、`threads/`、`handoff/`。
   - 输入：`voice/`、`quickCommands/`、`capture/`、`intake/`。
   - 其他功能：`workItems/`（事项）、`connection/`（连接、档案与诊断）、`notify/`、`feedback/`、`quota/`、`updates/`、`product/`（宿主与独立模式）。
 - `shared/`：通用组件（标题栏、空状态、骨架屏、下拉刷新等）。

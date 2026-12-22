@@ -24,7 +24,7 @@ ANDROID_KEY_PASSWORD=<签名密码>
 
 签名材料不能提交到仓库。`ANDROID_KEYSTORE_BASE64` 必须对应现有 MobiCodex 安装包的签名证书，否则 Android 会拒绝覆盖安装。若原签名私钥已经丢失，GitHub Actions 可以继续生成 APK，但不能把它作为现有 App 的覆盖更新包。
 
-现有手机如果内置的更新地址仍是自托管地址，不会因为新增这个 workflow 自动切换到 GitHub。需要先构建并手动覆盖安装一次把更新地址写入 GitHub 的引导版本，之后才可以通过 App 内“设置 → 应用更新”接收 GitHub Release。
+现有手机如果内置的更新地址仍是自托管地址，不会因为新增这个 workflow 自动切换到 GitHub。需要先构建并手动覆盖安装一次把更新地址写入 GitHub 的引导版本，之后才可以通过 App 内“设置 → 版本与更新”接收 GitHub Release。
 
 ## 发布方式
 

@@ -73,10 +73,23 @@ try {
     await capture(screen, server);
     await screen.context.close();
   }
+  // Home page (#84): one approval that can be decided right there, one running and one finished session.
   const picker = await openScreen(browser, server, 'agent-picker.jpg');
+  const homeItem = (key, title, more) => ({ key, source: 'agent', title, running: false, requests: [], lastTurn: null, updatedAt: syntheticData.now, ...more });
+  const homeItems = [
+    homeItem(`agent:claude:${sessionId}`, '检查天气卡片测试', { running: true, requests: [{ id: 'demo-permission', kind: 'approval',
+      title: '申请权限：运行命令', detail: 'pnpm test', risks: [], canAllow: true, canDeny: true, complete: true }] }),
+    homeItem(syntheticData.attentionNotification.key, syntheticData.attentionNotification.title, { running: true }),
+    homeItem(`desktop:${threadId}`, '完善天气卡片', { lastTurn: { status: 'completed', endedAt: syntheticData.now, reason: { message: '本轮已完成。' } } }),
+  ];
+  await picker.page.route('**/api/attention', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ items: homeItems }),
+  }));
   await picker.page.getByRole('button', { name: /点按切换 Agent/u }).click();
   await picker.page.locator('.home-header').waitFor();
   await picker.page.waitForFunction(() => [...document.querySelectorAll('.agent-tile-status')].filter(node => /\d+ 个会话/u.test(node.textContent)).length === 4);
+  await assertInFrame(picker.page.getByRole('button', { name: '允许一次', exact: true }));
+  await assertInFrame(picker.page.getByText('pnpm test', { exact: true }));
   for (const label of ['Codex', 'Claude Code', 'DeepSeek', 'CC Desk']) {
     const row = picker.page.locator('.agent-tile').filter({ has: picker.page.getByText(label, { exact: true }) });
     assert.match(await row.innerText(), /\d+ 个会话/u);
