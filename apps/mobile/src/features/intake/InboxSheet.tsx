@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBackLayer } from "../../shared/BackLayers";
 import { inboxDeletedMessage, inboxDeleteQuestion, inboxStateLabel, inboxTime, type InboxDeleted, type InboxItem } from "./inbox";
 import { inboxEntryLimits } from "./inboxEntry";
+import { Page, PageCard } from "../../shared/Page";
 
 /**
  * In-app「存收件箱」: paste or type a link or text, optionally add a request, save to the current computer's inbox.
@@ -27,8 +28,9 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
   const [history, setHistory] = useState<{ items: InboxItem[]; loading: boolean; error: string }>({ items: [], loading: Boolean(loadHistory), error: "" });
   const removeAction = useRef<AbortController | null>(null);
   const [removal, setRemoval] = useState<{ file: string | null; text: string; error: boolean }>({ file: null, text: "", error: false });
+  const [selected, setSelected] = useState<InboxItem | null>(null);
   async function remove(item: InboxItem) {
-    if (!onDelete || removeAction.current || !window.confirm(inboxDeleteQuestion(item))) return;
+    if (!onDelete || removeAction.current) return;
     const controller = new AbortController(); removeAction.current = controller;
     setRemoval({ file: item.file, text: "", error: false });
     try {
@@ -86,9 +88,9 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
     <section ref={sheet} tabIndex={-1} className="voice-sheet intake-sheet" role="dialog" aria-modal="true" aria-labelledby="inbox-title" onKeyDown={event => {
       if (event.key === "Escape") { event.preventDefault(); close(); }
     }}>
-      <header><strong id="inbox-title">存收件箱</strong></header>
-      <p>存到「{computer}」的收件箱，电脑上的脚本会接着处理。只收文字和链接。</p>
-      <div className="intake-inbox">
+      <Page title="收件箱" subtitle={`存到「${computer}」`} onClose={close} className="intake-page">
+      <p id="inbox-title">电脑上的脚本会接着处理，只收文字和链接。</p>
+      <PageCard>
         <label className="intake-request"><span>链接或文字</span>
           <textarea value={text} rows={4} maxLength={inboxEntryLimits.text} disabled={busy} placeholder="长按粘贴链接或文字" onChange={event => setText(event.target.value)} />
         </label>
@@ -96,7 +98,7 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
         <label className="intake-request"><span>附一句要求（可选）</span>
           <textarea value={request} rows={2} maxLength={1000} disabled={busy} placeholder="比如：照这个给我的课加一节" onChange={event => setRequest(event.target.value)} />
         </label>
-      </div>
+      </PageCard>
       <div className="intake-actions">
         <button type="button" className="action-button" disabled={busy || !text.trim()} onClick={() => void save()}>存进收件箱</button>
         <button type="button" className="action-button" onClick={close}>取消</button>
@@ -109,20 +111,31 @@ export function InboxSheet({ computer, initialText, onSave, onPaste, loadHistory
         {history.error && <p role="alert">{history.error}</p>}
         {!history.loading && !history.error && history.items.length === 0 && <p>这台电脑的收件箱里还没有记录。</p>}
         {removal.text && <p role={removal.error ? "alert" : "status"}>{removal.text}</p>}
-        {history.items.length > 0 && <InboxHistoryList items={history.items} onDelete={onDelete ? item => void remove(item) : undefined} deleting={removal.file} />}
+        {history.items.length > 0 && <InboxHistoryList items={history.items} onOpen={setSelected} onDelete={onDelete ? item => void remove(item) : undefined} deleting={removal.file} />}
       </section>}
+      </Page>
+      {selected && <div className="inbox-detail-scrim" role="presentation" onClick={event => { if (event.target === event.currentTarget) setSelected(null); }}>
+        <section className="inbox-detail" role="dialog" aria-modal="true" aria-labelledby="inbox-detail-title">
+          <header><strong id="inbox-detail-title">收件箱详情</strong><button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label="关闭详情">×</button></header>
+          <p>{selected.preview || "（没有文字）"}</p>
+          {selected.request && <p>要求：{selected.request}</p>}
+          <p className="inbox-delete-consequence">{inboxDeleteQuestion(selected)}</p>
+          {onDelete && <button type="button" className="action-button danger" disabled={Boolean(removal.file)} onClick={() => void remove(selected)}>{removal.file === selected.file ? "正在删除…" : "删除这条"}</button>}
+        </section>
+      </div>}
     </section>
   </div>;
 }
 
 /** 「最近存的」rows: preview, time, state (and 已建事项卡), the attached request, what the computer reported and 删除. */
-export function InboxHistoryList({ items, now, onDelete, deleting }: { items: InboxItem[]; now?: Date; onDelete?: (item: InboxItem) => void; deleting?: string | null }) {
+export function InboxHistoryList({ items, now, onOpen, onDelete, deleting }: { items: InboxItem[]; now?: Date; onOpen?: (item: InboxItem) => void; onDelete?: (item: InboxItem) => void; deleting?: string | null }) {
   return <ol className="inbox-history-list">{items.map(item => <li key={item.file} className={`inbox-history-item is-${item.state}`}>
-    <span className="inbox-history-text">{item.preview || "（没有文字）"}</span>
+    <button type="button" className="inbox-history-open" onClick={() => onOpen?.(item)}><span className="inbox-history-text">{item.preview || "（没有文字）"}</span>
     <span className="inbox-history-meta">{inboxTime(item.createdAt, now)} · <span className="inbox-history-state">{inboxStateLabel(item)}</span>{item.workItemUid ? " · 已建事项卡" : ""}</span>
     {item.request && <span className="inbox-history-note">要求：{item.request}</span>}
     {item.detail && <span className="inbox-history-note">{item.detail}</span>}
-    {onDelete && <button type="button" className="text-action inbox-history-delete" disabled={Boolean(deleting)} aria-label={`删除：${item.preview || "没有文字的一条"}`}
-      onClick={() => onDelete(item)}>{deleting === item.file ? "正在删除…" : "删除"}</button>}
+    </button>
+    {onOpen && <button type="button" className="text-action inbox-history-more" aria-label={`更多：${item.preview || "没有文字的一条"}`} onClick={() => onOpen(item)}>⋯</button>}
+    {onDelete && <button type="button" className="text-action inbox-history-delete" disabled={Boolean(deleting)} aria-label={`删除：${item.preview || "没有文字的一条"}`} onClick={() => onDelete(item)}>删除</button>}
   </li>)}</ol>;
 }

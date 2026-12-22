@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBackLayer } from "../../shared/BackLayers";
 import { apiGet, apiPost, buildUrl } from "../connection/http";
 import { inboxTime } from "../intake/inbox";
+import { Page } from "../../shared/Page";
 import { answerParts, knowledgeErrorText, loadKnowledgeHistory, noteWindow, saveKnowledgeHistory, splitSources,
   type KnowledgeAnswer, type KnowledgeHistoryItem, type KnowledgeNote, type KnowledgeSource } from "./knowledge";
 
@@ -64,8 +65,8 @@ export function KnowledgeSheet({ computer, endpoint, token, scope, onClose }: {
     <section ref={sheet} tabIndex={-1} className="voice-sheet intake-sheet knowledge-sheet" role="dialog" aria-modal="true" aria-labelledby="knowledge-title" onKeyDown={event => {
       if (event.key === "Escape") { event.preventDefault(); if (note) closeNote(); else onClose(); }
     }}>
-      <header><strong id="knowledge-title">问知识库</strong></header>
-      <p>只根据「{computer}」知识库里的笔记回答，每句后面标出处。</p>
+      <Page title="问知识库" subtitle={`只根据「${computer}」的笔记回答`} onClose={onClose} className="knowledge-page">
+      <p id="knowledge-title">每句回答后面会标出处。</p>
       <label className="intake-request"><span>想问什么</span>
         <textarea value={question} rows={3} maxLength={500} disabled={busy} placeholder="比如：SVM 的核函数怎么选" onChange={event => setQuestion(event.target.value)} />
       </label>
@@ -95,6 +96,7 @@ export function KnowledgeSheet({ computer, endpoint, token, scope, onClose }: {
           <button type="button" className="text-action inbox-history-delete" aria-label={`删除这条问答：${item.question}`} onClick={() => remove(item)}>删除</button>
         </li>)}</ol>
       </section>}
+      </Page>
     </section>
     {note && <NoteView source={note.source} note={note.note} error={note.error} onClose={closeNote} />}
   </div>;
