@@ -294,7 +294,7 @@ test('U11 thread rows omit repeated paths and only label sources outside the fil
   assert.doesNotMatch(desktopAlias, /thread-source/);
   let opened = 0;
   const row = ThreadRow({ ...base, activeDesktop: true, onOpen: () => opened++ });
-  assert.match(render(row), /class="thread-row active"/); assert.match(render(row), /当前桌面/);
+  assert.match(render(row), /class="thread-row session-activity-row active"/); assert.match(render(row), /当前桌面/);
   row.props.onClick(); assert.equal(opened, 1);
 });
 

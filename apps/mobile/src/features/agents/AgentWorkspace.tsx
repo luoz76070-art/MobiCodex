@@ -37,7 +37,7 @@ import { agentDelivery, agentHistoryWindow, loadAgentDrafts, loadPendingAgentDra
 import type { AgentDelivery, AgentPermission, AgentSession, AgentSessionSnapshot } from "./types";
 import { groupByProject, projectGroupLabel, sessionInRange, sessionListRefreshMs } from "../threads/model";
 import { ProjectGroups } from "../threads/ProjectGroups";
-import { hasSessionActivity, mergeSessionList, withoutSessionActivity } from "../threads/sessionList";
+import { mergeSessionList, withoutSessionActivity } from "../threads/sessionList";
 import { AgentSessionRow } from "./AgentSessionRow";
 import { SidebarScrim } from "../threads/SidebarScrim";
 import { useBackLayer } from "../../shared/BackLayers";
@@ -95,7 +95,6 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
   const [agents, setAgents] = useState<Agent[]>([]);
   const agent = agents.find(item => item.id === navigation.agentId) ?? null;
   const [sessions, setSessions] = useState<AgentSession[]>([]);
-  const [showActivityLayout, setShowActivityLayout] = useState(false);
   const [sessionDetails, setSessionDetails] = useState<AgentSession | null>(null);
   const selected = navigation.level === "session" ? sessions.find(item => item.id === navigation.sessionId)
     ?? (sessionDetails?.id === navigation.sessionId ? sessionDetails : { id: navigation.sessionId, title: "未命名会话", directory: "", updatedAt: "" }) : null;
@@ -150,7 +149,6 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
       const data = await apiGet<{ sessions: AgentSession[]; cursor: string | null }>(buildUrl(endpoint, `/api/agents/${target.id}/sessions?${params}`), token, request.signal);
       if (request.id !== requestId.current) return;
       if (!Array.isArray(data.sessions)) throw new Error("invalid sessions");
-      if (data.sessions.some(hasSessionActivity)) setShowActivityLayout(true);
       setSessions(current => {
         if (!append && !silent) return data.sessions;
         const merged = mergeSessionList(current, data.sessions, silent, item =>
@@ -211,7 +209,7 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
       {agent.id === "deepseek" && <SessionRangeControl range={range} disabled={loading} onChange={next => { setRange(next); void loadSessions(agent, false, next); }} />}
       <form className="search-field" onSubmit={event => { event.preventDefault(); void loadSessions(agent); }}><input aria-label="搜索 Agent 会话" placeholder="搜索会话" value={query} maxLength={200} onChange={event => setQuery(event.target.value)} /><button type="submit" disabled={loading}>搜索</button></form>
       {<ProjectGroups key={agent.id} scope={scope} agentId={agent.id} groups={groupByProject(sessions, session => session.directory)} search={query}>
-        {session => <AgentSessionRow key={session.id} session={deviceRevoked || agent.errorCode ? withoutSessionActivity(session) : session} showActivityLayout={showActivityLayout} onOpen={() => { if (onNavigate(agentSession(agent.id, session.id))) picked?.(); }} />}
+        {session => <AgentSessionRow key={session.id} session={deviceRevoked || agent.errorCode ? withoutSessionActivity(session) : session} onOpen={() => { if (onNavigate(agentSession(agent.id, session.id))) picked?.(); }} />}
       </ProjectGroups>}
       {!loading && !sessions.length && !error && !listError && <EmptyState compact title={agent.enabled === false ? "Claude CLI 未启用" : "没有会话"}>{agent.enabled === false ? "请在电脑网关配置 claudeCli.directories，选择允许读取的目录。" : agent.id === "claude-cli" ? "允许目录内没有匹配的本地会话。" : agent.id === "deepseek" ? range === "recent" ? "近 30 天没有匹配会话，可查看更早会话。" : "没有匹配的 DeepSeek 会话，请检查电脑插件连接或搜索条件。" : agent.id === "ccdesk" ? "CC Desk 服务上没有匹配的会话。" : agent.id === "claude" ? `尚无已连接的 ${agent.label} 会话，请先在电脑会话中加载并配置插件。` : "当前目录没有可用的现有会话。"}</EmptyState>}
       {cursor && <button className="action-button" disabled={loading} onClick={() => void loadSessions(agent, true)}>加载更多会话</button>}

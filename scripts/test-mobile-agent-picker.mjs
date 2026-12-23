@@ -102,12 +102,13 @@ test('#39 session row: one-line title, muted time line, where it is open', () =>
   const now = new Date(2026, 10, 18, 9, 5).getTime();
   const row = session => m.renderToStaticMarkup(m.createElement(m.AgentSessionRow, { session: { id: 's', directory: '/w', updatedAt: new Date(2026, 10, 18, 8, 7).toISOString(), ...session }, now, onOpen() {} }));
   const html = row({ title: '  第一行\n\n第二行\t很长 ', desktopOpen: true });
-  assert.match(html, /^<button type="button" class="agent-session-row agent-session-item"><span class="agent-session-title">第一行 第二行 很长<\/span><span class="agent-session-meta"><time dateTime="[^"]+">08:07<\/time><span class="desktop">电脑上开着<\/span><\/span><\/button>$/);
-  assert.match(row({ title: ' \n ' }), /agent-session-title">未命名会话</);
-  assert.doesNotMatch(row({ title: 'x' }), /<strong>|电脑上开着/);
+  assert.match(html, /^<button type="button" class="agent-session-row agent-session-item session-activity-row">/);
+  assert.match(html, /session-row-title">第一行 第二行 很长<\/span><time dateTime="[^"]+">08:07<\/time><\/span><span class="session-row-detail"><span class="desktop">电脑上开着<\/span><\/span>/);
+  assert.match(row({ title: ' \n ' }), /session-row-title">未命名会话</);
+  assert.doesNotMatch(row({ title: 'x' }), /<strong>|电脑上开着|session-row-detail/);
   const css = readFileSync('apps/mobile/src/styles.css', 'utf8');
-  assert.match(css, /\.agent-session-title \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;[^}]*font-weight: 500;/);
-  assert.match(css, /\.agent-session-meta \{[^}]*color: var\(--muted\); font-size: var\(--font-size-12\)/);
+  assert.match(css, /\.session-row-title \{[^}]*font-weight: 500;/);
+  assert.match(css, /\.session-row-detail \{ color: var\(--muted\); font-size: var\(--font-size-12\)/);
   const workspace = readFileSync('apps/mobile/src/features/agents/AgentWorkspace.tsx', 'utf8');
   assert.match(workspace, /\{session => <AgentSessionRow key=\{session.id\} session=\{[^}]+session\}/, 'every Agent list uses the same row');
   assert.doesNotMatch(workspace, /toLocaleString\(\)/);
@@ -116,8 +117,8 @@ test('Agent and Codex lists share accessible activity, truncate previews and pre
   const session = { id: 's', title: '天气卡片', directory: '/fixture/weather-app', updatedAt: '2026-12-22T08:00:00Z' };
   const thread = { id: 't', threadName: session.title, updatedAt: session.updatedAt, source: 'cli' };
   const rows = activity => [
-    m.renderToStaticMarkup(m.createElement(m.AgentSessionRow, { session: { ...session, ...activity }, showActivityLayout: true })),
-    m.renderToStaticMarkup(m.createElement(m.ThreadRow, { thread: { ...thread, ...activity }, sourceFilter: 'all', showActivityLayout: true })),
+    m.renderToStaticMarkup(m.createElement(m.AgentSessionRow, { session: { ...session, ...activity } })),
+    m.renderToStaticMarkup(m.createElement(m.ThreadRow, { thread: { ...thread, ...activity }, sourceFilter: 'all' })),
   ];
   for (const [state, label, preview] of [
     ['running', '正在运行', '正在运行：测试通过'], ['waiting', '等你处理', '等你处理：测试通过'], ['failed', '没有正常完成', '测试通过'],
@@ -155,6 +156,7 @@ test('picker lists Codex and other Agents through the same navigation callback',
   assert.match(source, /const available = \[codexAgent, \.\.\.availableAgents\(data.agents\)\]/);
   assert.match(source, /controller.current\?\.abort\(\)/);
   assert.match(source, /\?range=recent/);
+  assert.match(source, /\/api\/threads\?limit=120/, 'the Codex count comes from the computer, not from what this phone opened before');
   assert.match(source, /agents.map\(agent => <AgentPickRow/);
   assert.match(source, /onOpen={\(\) => onSelect\(agent.id\)}/);
   assert.match(source, /<HomeAttention [^>]*onOpen={onOpenSession}/);

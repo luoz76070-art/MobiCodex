@@ -181,7 +181,7 @@ Relay复用设备鉴权、撤销、SSE配额和快照增量，新增：
 
 | 路由（前缀`/api/agents/:agentId`） | 行为 |
 | --- | --- |
-| `GET /sessions?search&cursor` | 目录范围内分页 |
+| `GET /sessions?search&cursor` | 目录范围内分页。每条可以带`state`（`running`、`waiting`、`failed`、`idle`）和`preview`（最后一句话，用`previewText`脱敏并截到 80 字）；只用手上已有的数据，拿不到就不返回。带`state`的会话也会出现在手机首页（`GET /api/attention/sessions`） |
 | `GET /sessions/:sessionId/history?cursor` | 读取较早消息 |
 | `POST /sessions/:sessionId/stream-token`、`GET .../events` | 绑定设备、Agent、会话的订阅，事件`agent-session` |
 | `POST /sessions/:sessionId/messages` | `{clientMessageId,controlToken,text,delivery:"steer"\|"queue"}` |

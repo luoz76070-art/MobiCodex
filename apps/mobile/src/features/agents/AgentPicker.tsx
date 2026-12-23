@@ -12,7 +12,6 @@ import { checkingSummary, disabledSummary, offlineSummary, summarizeSessions, ty
 import { apiGet, buildUrl } from "../connection/http";
 import { useDeviceRevoked } from "../connection/useDeviceRevoked";
 import { deviceRevokedMessage } from "../connection/authorization";
-import { loadWorkspaceCache } from "../threads/cache";
 import type { AgentSession } from "./types";
 
 /** #84: the home page — what needs a decision first, then what is running, then every Agent. */
@@ -44,9 +43,13 @@ export function AgentPicker({ endpoint, token, scope, onSelect, onOpenSession, o
       await Promise.all(available.map(async item => {
         if (item.enabled === false) { setSummaries(previous => ({ ...previous, [item.id]: disabledSummary })); return; }
         try {
-          const cached = item.id === "codex" ? loadWorkspaceCache(scope).threads : null;
-          const data = cached ? { sessions: cached, cursor: cached.length >= 120 ? "more" : null }
-            : await apiGet<{ sessions: AgentSession[]; cursor: string | null }>(buildUrl(endpoint, `/api/agents/${item.id}/sessions${item.id === "deepseek" ? "?range=recent" : ""}`), token, current.signal);
+          if (item.id === "codex") {
+            const { threads, hasMore } = await apiGet<{ threads: { updatedAt: string }[]; hasMore?: boolean }>(buildUrl(endpoint, "/api/threads?limit=120"), token, current.signal);
+            if (!Array.isArray(threads)) throw new Error("invalid threads");
+            if (!current.signal.aborted) setSummaries(previous => ({ ...previous, codex: summarizeSessions(threads, hasMore === true) }));
+            return;
+          }
+          const data = await apiGet<{ sessions: AgentSession[]; cursor: string | null }>(buildUrl(endpoint, `/api/agents/${item.id}/sessions${item.id === "deepseek" ? "?range=recent" : ""}`), token, current.signal);
           if (!Array.isArray(data.sessions)) throw new Error("invalid sessions");
           if (!current.signal.aborted) setSummaries(previous => ({ ...previous, [item.id]: summarizeSessions(data.sessions, Boolean(data.cursor)) }));
         } catch { if (!current.signal.aborted) setSummaries(previous => ({ ...previous, [item.id]: offlineSummary })); }
@@ -65,7 +68,7 @@ export function AgentPicker({ endpoint, token, scope, onSelect, onOpenSession, o
     <PullToRefresh className="home-scroll" onRefresh={() => { setRefresh(value => value + 1); return loadAgents(); }}>
       {!revoked && <HomeAttention endpoint={endpoint} token={token} agents={agents} refresh={refresh} onOpen={onOpenSession} />}
       <section className="home-section"><h2>全部会话</h2>
-        <div className="home-agents">{agents.map(agent => <AgentPickRow key={agent.id} id={agent.id} label={agent.label} summary={summaries[agent.id]} recentOnly={agent.id === "deepseek"} onOpen={() => onSelect(agent.id)}
+        <div className="home-agents">{agents.map(agent => <AgentPickRow key={agent.id} id={agent.id} label={agent.label} summary={summaries[agent.id]} recentOnly={agent.id === "deepseek" || agent.id === "codex"} onOpen={() => onSelect(agent.id)}
           description={agent.errorMessage || agent.notice || (agent.id === "codex" ? "电脑桌面会话与手机工作台" : agent.id === "deepseek" ? "查看电脑会话与历史，继续原线程和处理提问" : agent.id === "ccdesk" ? "查看 CC Desk 会话，发消息、审批与中断" : agent.id === "claude-cli" ? "查看允许目录中的会话，新建、继续、排队与中断" : agent.id === "claude" ? "打开已加载插件的会话，查看输出、排队输入与中断" : "打开现有会话，查看输出与处理提问")} />)}</div>
         {!loading && agents.length === 1 && !error && <EmptyState compact title="还没有接入其他 Agent">配置 DeepSeek Harness、Claude Code 插件、CC Desk 或 OpenCode 服务后，下拉刷新此页。</EmptyState>}
         {loading && agents.length === 1 && <ListSkeleton label="正在读取…" />}
