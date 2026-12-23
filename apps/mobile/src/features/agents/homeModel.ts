@@ -23,6 +23,10 @@ function threadKey(key: string) {
   return key.startsWith("live:") ? `desktop:${key.slice(5)}` : key;
 }
 
+function attentionPriority(item: HomeItem) {
+  return item.requests.length ? 3 : item.running ? 2 : 1;
+}
+
 export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null = null) {
   let entries: HomeEntry[] = items;
   if (sessions !== null) {
@@ -38,9 +42,8 @@ export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null
     for (const item of items) {
       if (!item.running && !item.requests.length && !item.lastTurn) continue;
       const key = threadKey(item.key), previous = merged.get(key);
-      const priority = (entry: HomeItem) => entry.requests.length ? 3 : entry.running ? 2 : 1;
-      if (!previous || previous.session || priority(item) > priority(previous)
-        || (priority(item) === priority(previous) && item.updatedAt > previous.updatedAt)) merged.set(key, item);
+      if (!previous || previous.session || attentionPriority(item) > attentionPriority(previous)
+        || (attentionPriority(item) === attentionPriority(previous) && item.updatedAt > previous.updatedAt)) merged.set(key, item);
     }
     entries = [...merged.values()];
   }
@@ -49,6 +52,7 @@ export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null
   const running = recent.filter(item => !item.requests.length && item.running);
   const finished = recent.filter(item => !item.requests.length && !item.running
     && (item.lastTurn || item.session?.state === "idle" || item.session?.state === "failed"));
+  if (sessions !== null) finished.sort((a, b) => (b.lastTurn?.endedAt ?? b.updatedAt).localeCompare(a.lastTurn?.endedAt ?? a.updatedAt));
   return { waiting, running, finished: sessions === null ? finished : finished.slice(0, 5) };
 }
 

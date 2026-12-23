@@ -2736,9 +2736,9 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .session-row-content { min-width: 0; align-self: center; display: grid; }
 .session-row-heading, .session-row-detail { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .session-row-title, .session-row-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-row-title { font-size: var(--font-size-15); font-weight: 500; line-height: 1.4; }
+.session-row-title { font-size: calc(var(--font-size-15) * var(--remote-chat-scale, 1)); font-weight: 500; line-height: 1.4; }
 .session-activity-row .session-row-heading time,
-.session-row-detail { color: var(--muted); font-size: var(--font-size-12); line-height: 1.35; white-space: nowrap; }
+.session-row-detail { color: var(--muted); font-size: calc(var(--font-size-12) * var(--remote-chat-scale, 1)); line-height: 1.35; white-space: nowrap; }
 .session-row-heading time { flex: none; }
 .session-row-detail .desktop { color: var(--ok); }
 .session-row-detail :is(.thread-source, .live-chip) { flex: none; min-height: auto; padding: 0; }

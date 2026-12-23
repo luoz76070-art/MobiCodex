@@ -81,6 +81,37 @@ test('Claude CLI is a peer Agent; disabled entry has its own status and does not
   assert.equal(f.find('HomeAttention').props.agents.length, 2);
 });
 
+test('Agent list silently refreshes only when visible and idle, and clears activity on failed reads', async t => {
+  const timers = new Set(), document = Object.assign(new EventTarget(), { hidden: false });
+  const recent = { ...session, updatedAt: new Date().toISOString(), state: 'running', preview: 'pnpm test' };
+  let reads = 0, pending;
+  const f = driver('AgentWorkspace', { navigation: model.agentList('claude-cli'), endpoint: '', token: 'synthetic', scope: 'synthetic', handoffTarget: null }, {
+    setInterval(fn, delay) { assert.equal(delay, model.sessionListRefreshMs); timers.add(fn); return fn; },
+    clearInterval(fn) { timers.delete(fn); }, document,
+    apiGet: async route => {
+      if (route === '/api/agents') return { agents: [agent] };
+      if (++reads === 1) return { sessions: [recent], cursor: null };
+      return new Promise((resolve, reject) => { pending = { resolve, reject }; });
+    },
+  });
+  t.after(() => f.stop()); await f.settle();
+  const tick = () => { for (const timer of [...timers]) timer(); };
+  const group = () => f.find('ProjectGroups').props.groups.flatMap(entry => entry.items);
+  assert.deepEqual(group(), [recent]);
+  document.hidden = true; tick(); assert.equal(reads, 1);
+  document.hidden = false; document.dispatchEvent(new Event('visibilitychange')); tick(); assert.equal(reads, 2);
+  pending.resolve({ sessions: [{ ...recent, id: 'another', state: 'waiting' }], cursor: null }); await f.settle();
+  assert.equal(group().find(item => item.id === recent.id).state, undefined);
+  assert.equal(group().find(item => item.id === recent.id).preview, undefined);
+  const search = f.find('input'); search.props.onChange({ target: { value: '天气' } }); await f.settle();
+  tick(); assert.equal(reads, 2); assert.equal(f.find('input').props.value, '天气');
+  search.props.onChange({ target: { value: '' } }); await f.settle();
+  tick(); assert.equal(reads, 3);
+  pending.reject(new Error('offline')); await f.settle();
+  assert.equal(group().length, 2);
+  assert.ok(group().every(item => !('state' in item) && !('preview' in item)));
+});
+
 test('Claude CLI list uses the shared header, project groups and navigation, and marks desktop registration', async t => {
   const navigations = [];
   const f = driver('AgentWorkspace', { navigation: model.agentList('claude-cli'), onNavigate: next => navigations.push(next), onOpenAgents() {}, endpoint: '', token: 'synthetic', scope: 'synthetic', handoffTarget: null }); t.after(() => f.stop()); await f.settle();

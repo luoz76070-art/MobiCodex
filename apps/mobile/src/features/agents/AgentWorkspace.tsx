@@ -101,6 +101,7 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
     ?? (sessionDetails?.id === navigation.sessionId ? sessionDetails : { id: navigation.sessionId, title: "未命名会话", directory: "", updatedAt: "" }) : null;
   const [query, setQuery] = useState(""), [cursor, setCursor] = useState<string | null>(null);
   const [range, setRange] = useState<"recent" | "all">("recent");
+  const [listError, setListError] = useState("");
   const [error, setError] = useState(""), [loading, setLoading] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>(() => loadAgentDrafts(scope));
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -141,8 +142,9 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
   }
   async function loadSessions(target: Agent, append = false, selectedRange = range, silent = false) {
     if (silent && controller.current) return;
-    if (target.enabled === false) { setSessions([]); setCursor(null); setError(""); return; }
+    if (target.enabled === false) { setSessions([]); setCursor(null); setListError(""); return; }
     const request = begin(silent);
+    if (!silent) setListError("");
     try {
       const params = new URLSearchParams({ ...(query.trim() ? { search: query.trim() } : {}), ...(append && cursor ? { cursor } : {}), ...(target.id === "deepseek" ? { range: selectedRange } : {}) });
       const data = await apiGet<{ sessions: AgentSession[]; cursor: string | null }>(buildUrl(endpoint, `/api/agents/${target.id}/sessions?${params}`), token, request.signal);
@@ -156,11 +158,11 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
         return silent ? merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : merged;
       });
       if (!silent || sessions.length < 50) setCursor(data.cursor);
-      if (silent) setError("");
+      setListError("");
     } catch (caught) {
       if (!request.signal.aborted) {
         setSessions(current => current.map(withoutSessionActivity));
-        setError(friendlyError(caught));
+        setListError(friendlyError(caught));
       }
     } finally { finish(request, silent); }
   }
@@ -211,7 +213,7 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
       {<ProjectGroups key={agent.id} scope={scope} agentId={agent.id} groups={groupByProject(sessions, session => session.directory)} search={query}>
         {session => <AgentSessionRow key={session.id} session={deviceRevoked || agent.errorCode ? withoutSessionActivity(session) : session} showActivityLayout={showActivityLayout} onOpen={() => { if (onNavigate(agentSession(agent.id, session.id))) picked?.(); }} />}
       </ProjectGroups>}
-      {!loading && !sessions.length && !error && <EmptyState compact title={agent.enabled === false ? "Claude CLI 未启用" : "没有会话"}>{agent.enabled === false ? "请在电脑网关配置 claudeCli.directories，选择允许读取的目录。" : agent.id === "claude-cli" ? "允许目录内没有匹配的本地会话。" : agent.id === "deepseek" ? range === "recent" ? "近 30 天没有匹配会话，可查看更早会话。" : "没有匹配的 DeepSeek 会话，请检查电脑插件连接或搜索条件。" : agent.id === "ccdesk" ? "CC Desk 服务上没有匹配的会话。" : agent.id === "claude" ? `尚无已连接的 ${agent.label} 会话，请先在电脑会话中加载并配置插件。` : "当前目录没有可用的现有会话。"}</EmptyState>}
+      {!loading && !sessions.length && !error && !listError && <EmptyState compact title={agent.enabled === false ? "Claude CLI 未启用" : "没有会话"}>{agent.enabled === false ? "请在电脑网关配置 claudeCli.directories，选择允许读取的目录。" : agent.id === "claude-cli" ? "允许目录内没有匹配的本地会话。" : agent.id === "deepseek" ? range === "recent" ? "近 30 天没有匹配会话，可查看更早会话。" : "没有匹配的 DeepSeek 会话，请检查电脑插件连接或搜索条件。" : agent.id === "ccdesk" ? "CC Desk 服务上没有匹配的会话。" : agent.id === "claude" ? `尚无已连接的 ${agent.label} 会话，请先在电脑会话中加载并配置插件。` : "当前目录没有可用的现有会话。"}</EmptyState>}
       {cursor && <button className="action-button" disabled={loading} onClick={() => void loadSessions(agent, true)}>加载更多会话</button>}
     </>}
     {loading && (agent ? !sessions.length : !agents.length) ? <ListSkeleton label="正在读取…" />
@@ -225,7 +227,7 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
       onLeading={selected ? openDrawer : onBack} onSwitchAgent={switchAgent} onOpenItems={onCapture} onOpenSettings={onOpenSettings} about={agent && agentAbout(agent.id)} />
     {agent?.errorMessage && <SystemNotice error>{agent.errorMessage}</SystemNotice>}
     {agent?.notice && !agent.errorMessage && <SystemNotice>{agent.notice}</SystemNotice>}
-    {(deviceRevoked || error) && <SystemNotice error>{deviceRevoked ? deviceRevokedMessage : error}</SystemNotice>}
+    {(deviceRevoked || error || listError) && <SystemNotice error>{deviceRevoked ? deviceRevokedMessage : error || listError}</SystemNotice>}
     {selected && agent && <>
       <aside className={`thread-sidebar glass-surface agent-session-drawer ${drawerOpen ? "open" : ""}`} aria-label={`${agent.label} 会话列表`} aria-hidden={!drawerOpen} inert={!drawerOpen}>
         <div className="sidebar-top">
