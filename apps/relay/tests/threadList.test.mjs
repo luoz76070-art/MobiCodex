@@ -62,8 +62,11 @@ test('Codex HTTP recent/all lists filter before paging and report an exact final
   });
   t.after(() => app.close());
   const get = url => app.inject({ url, headers: { authorization: 'Bearer synthetic-range-admin' } });
+  await fs.appendFile(f.files[0], event('agent_message', { message: 'Synthetic desktop response' }) + event('task_complete'));
   const recent = (await get('/api/threads?limit=1')).json();
   assert.deepEqual(recent.threads.map(row => row.id), [f.rows[0].id]);
+  assert.equal(recent.threads[0].state, 'idle');
+  assert.equal(recent.threads[0].preview, 'Synthetic desktop response');
   assert.equal(recent.hasMore, false);
   assert.equal(recent.nextOffset, 1);
   const all = (await get('/api/threads?range=all&limit=1')).json();
@@ -113,4 +116,64 @@ test('a long Codex thread continued in a segment file is read from its newest se
   } while (current !== third && Date.now() < deadline);
   assert.equal(current, third);
   assert.ok((await store.readThread(id)).messages.some(message => message.text === 'newest answer'));
+});
+
+const event = (type, extra = {}) => JSON.stringify({ type: 'event_msg', payload: { type, turn_id: 'synthetic-turn', ...extra } }) + '\n';
+
+test('Codex list digests map terminal outcomes, age out running evidence and isolate unreadable files', async t => {
+  const f = await fixture(t, Array(7).fill(0));
+  const start = event('task_started'), reply = event('agent_message', { message: 'Synthetic **answer**' });
+  const records = [start + reply + event('task_complete'), start + reply + event('task_failed', { error: 'synthetic failure' }),
+    start + reply, start + reply, reply, start + reply + event('turn_aborted'), '{broken\nnull\n'];
+  for (const [i, value] of records.entries()) {
+    await fs.appendFile(f.files[i], value);
+    const mtime = new Date(f.now - (i === 3 ? 16 * 60_000 : 0));
+    await fs.utimes(f.files[i], mtime, mtime);
+  }
+  const listed = await f.store.listThreads();
+  const rows = f.rows.map(({ id }) => listed.find(row => row.id === id));
+  const open = fs.open, reads = [];
+  t.mock.method(fs, 'open', async (...args) => {
+    reads.push(String(args[0]));
+    if (args[0] === f.files[6]) throw new Error('synthetic read failure');
+    return open(...args);
+  });
+  const first = await f.store.withThreadDigests(rows, f.now);
+  assert.deepEqual(first.map(row => row.state), ['idle', 'failed', 'running', undefined, undefined, 'idle', undefined]);
+  assert.equal(first[0].preview, 'Synthetic answer');
+  assert.equal(first[1].preview, '本轮执行失败，请在电脑端查看详情。');
+  assert.ok(!Object.hasOwn(first[3], 'state'));
+  assert.ok(!Object.hasOwn(first[4], 'state'));
+  assert.equal(reads.length, 7);
+  const second = await f.store.withThreadDigests(rows, f.now + 16 * 60_000);
+  assert.ok(!Object.hasOwn(second[2], 'state'));
+  assert.deepEqual(reads.slice(7), [f.files[6]], 'unchanged files are not reopened, including when running evidence ages out');
+  await fs.appendFile(f.files[2], event('task_complete'));
+  assert.equal((await f.store.withThreadDigests(rows, f.now))[2].state, 'idle');
+});
+
+test('Codex digest reads at most 12 recent tails and does not expand a 128 KiB window', async t => {
+  const f = await fixture(t, [...Array(13).fill(0), 2]);
+  const lifecycle = event('task_started') + event('task_complete');
+  await Promise.all(f.files.slice(0, 13).map(file => fs.appendFile(file, lifecycle)));
+  await fs.appendFile(f.files[0], event('agent_message', { message: 'x'.repeat(160 * 1024) }));
+  const summaries = await f.store.listThreads();
+  const rows = f.rows.map(({ id }) => summaries.find(row => row.id === id));
+  const open = fs.open, seen = [];
+  t.mock.method(fs, 'open', async (...args) => {
+    const handle = await open(...args), read = handle.read.bind(handle);
+    handle.read = (buffer, offset, length, position) => {
+      seen.push([args[0], length]);
+      return read(buffer, offset, length, position);
+    };
+    return handle;
+  });
+  const digests = await f.store.withThreadDigests(rows, f.now);
+  assert.equal(digests[0].state, undefined, 'lifecycle outside the strict tail is unavailable');
+  assert.ok(digests.slice(1, 12).every(row => row.state === 'idle'));
+  assert.equal(seen.length, 12);
+  assert.deepEqual(seen.filter(([file]) => file === f.files[0]), [[f.files[0], 128 * 1024]]);
+  const recent = await f.store.withThreadDigests([rows[13], rows[12]], f.now);
+  assert.deepEqual(recent.map(row => row.state), [undefined, 'idle']);
+  assert.equal(seen.length, 13, 'old summaries do not open their files');
 });

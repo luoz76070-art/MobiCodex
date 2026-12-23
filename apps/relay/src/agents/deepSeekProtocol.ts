@@ -26,7 +26,7 @@ export const deepSeekInfo = z.object({ protocol: z.literal(1), harnessVersion: z
   verified: z.boolean().optional(), compatible: z.boolean().optional(), blocked: z.boolean().optional(), missing: z.array(z.string().max(128).regex(/^[A-Za-z0-9._-]+$/u)).max(32).optional(),
   messagePhases: z.boolean().optional(), toolMessages: z.literal(1).optional(), interactions: z.boolean().optional(), scope: z.literal("all").optional(), history: z.boolean().optional() })
   .refine(info => info.compatible === false || parseVersion(info.harnessVersion) !== null);
-export const deepSeekSessions = z.object({ sessions: z.array(session).max(128), cursor: z.string().uuid().nullable() });
+export const deepSeekSessions = z.object({ sessions: z.array(session.extend({ running: z.boolean().optional() })).max(128), cursor: z.string().uuid().nullable() });
 export const deepSeekDelivery = z.object({ ok: z.literal(true), delivery: z.enum(["submitted", "confirmed", "uncertain"]) });
 const messages = z.array(z.object({ id: z.string().max(512), timestamp: z.string().datetime(), role: z.enum(["user", "assistant", "tool"]), text: z.string().max(32768), kind: z.enum(["user_message", "agent_message", "function_call", "function_call_output"]), turnId: z.string().max(512).optional(), phase: z.enum(["commentary", "final_answer"]).optional() })).max(120);
 export const deepSeekHistory = z.object({ messages, cursor: z.string().uuid().nullable() });

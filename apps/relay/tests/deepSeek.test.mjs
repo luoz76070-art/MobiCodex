@@ -1046,3 +1046,21 @@ test('F5 activity counts native running status with no subscriptions, logs or se
   assert.equal(f.stats().reads, before.reads); assert.equal(f.stats().observations, before.observations); assert.equal(f.calls.length, 0);
   const rejected = await fetch(new URL('/activity', f.config.url)); assert.equal(rejected.status, 403);
 });
+
+test('DeepSeek list accepts both plugin versions and keeps the plugin running field out of phone DTOs and snapshots', async t => {
+  const f = await fixture(t, { running: true, initial: true });
+  const list = async () => (await f.adapter.listSessions()).sessions[0];
+  const cold = await list();
+  assert.equal(cold.state, 'running');
+  assert.ok(!Object.hasOwn(cold, 'running'));
+  const legacy = new DeepSeekAdapter({ config: f.config, stop() {}, async json(route, schema) {
+    if (route === '/sessions') return schema.parse({ sessions: [{ id: f.id, title: cold.title, directory: cold.directory, updatedAt: cold.updatedAt }], cursor: null });
+    return f.client.json(route, schema);
+  } });
+  t.after(() => legacy.stop());
+  assert.ok(!Object.hasOwn((await legacy.listSessions()).sessions[0], 'state'));
+  const close = await f.watch();
+  assert.equal((await list()).preview, '公开输出');
+  assert.ok(!Object.hasOwn(current(f).session, 'running'));
+  close();
+});

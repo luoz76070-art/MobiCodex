@@ -84,6 +84,23 @@ test('all-scope lists every ordinary live/persisted session across workspaces wi
   assert.equal((await f.adapter.probe()).loadedSessions.hasMore, true);
 });
 
+test('all-scope list keeps running metadata across cached reads and refreshes on host status changes', async t => {
+  const f = await fixture(t), agent = f.attach('cold/original');
+  agent.status = 'running';
+  const list = async () => (await f.adapter.listSessions()).sessions[0];
+  const row = await list();
+  assert.equal(row.state, 'running');
+  assert.ok(!Object.hasOwn(row, 'running'));
+  assert.equal((await list()).state, 'running');
+  assert.equal(f.listReads(), 1);
+  agent.status = 'idle'; f.emit('agent/status', { agent });
+  assert.equal((await list()).state, 'idle');
+  assert.equal(f.listReads(), 2);
+  const off = await f.watch(row.id);
+  assert.ok(!Object.hasOwn(f.values.at(-1).session, 'running'));
+  off();
+});
+
 test('cold tool-only history remains visible across page boundaries with no Agent activation', async t => {
   const f = await fixture(t, { messages: 0 });
   for (let i = 0; i < 45; i++) f.append('cold/original', i % 2 ? 'tool/result' : 'tool/call', i % 2

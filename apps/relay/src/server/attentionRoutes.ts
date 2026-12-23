@@ -2,17 +2,19 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PassThrough } from "node:stream";
 import { z } from "zod";
 import type { AttentionHub } from "../attention/attentionHub.js";
+import type { SessionSurvey } from "../attention/sessionSurvey.js";
 import type { DeviceRegistry } from "./devices.js";
 import { createEventStream } from "./eventStream.js";
 
 /** F1: one stream per device with everything it sent work to; the phone's notification service is its only reader. */
 export function createAttentionRoutes(context: {
-  hub: AttentionHub; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
+  hub: AttentionHub; sessionSurvey: SessionSurvey; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
   streams: Set<PassThrough>; deviceStreams: Map<string, Set<PassThrough>>;
 }) {
-  const { hub, owners, devices, streams, deviceStreams } = context;
+  const { hub, sessionSurvey, owners, devices, streams, deviceStreams } = context;
   return {
     register(app: FastifyInstance) {
+      app.get("/api/attention/sessions", async () => ({ sessions: await sessionSurvey.list() }));
       app.get("/api/attention", async request => ({ items: hub.items(owners.get(request)!) }));
       app.get("/api/attention/events", async (request, reply) => {
         const owner = owners.get(request)!;

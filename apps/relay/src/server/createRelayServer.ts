@@ -34,6 +34,7 @@ import { createAgentSessionRoutes } from "./agentSessionRoutes.js";
 import { createAttentionRoutes } from "./attentionRoutes.js";
 import { createModelSwitchRoutes } from "./modelSwitchRoutes.js";
 import { AttentionHub } from "../attention/attentionHub.js";
+import { SessionSurvey } from "../attention/sessionSurvey.js";
 import { authorizeClaudeBridge, registerClaudeBridgeRoutes } from "./claudeBridgeRoutes.js";
 import { claudeConfigSchema } from "../agents/claudeProtocol.js";
 import { VoiceCredentialStore } from "../voice/credentials.js";
@@ -97,7 +98,8 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   const awakeMonitor = monitorKeepAwake(keepAwake, { liveTurns, desktop: desktopControl, agents: agentGateway }, config.keepAwake !== false);
   const readImage = createProjectImageReader();
   const attention = new AttentionHub({ desktop: desktopControl, liveTurns, gateway: agentGateway, codex: store });
-  const attentionRoutes = createAttentionRoutes({ hub: attention, owners, devices, streams, deviceStreams });
+  const sessionSurvey = new SessionSurvey(agentGateway, store);
+  const attentionRoutes = createAttentionRoutes({ hub: attention, sessionSurvey, owners, devices, streams, deviceStreams });
   const modelSwitchRoutes = createModelSwitchRoutes({ liveTurns, store, codexHome: config.codexHome, resetAt: options.services?.quotaResetAt });
   const agentSessionRoutes = createAgentSessionRoutes({ onMessage: (owner, agentId, sessionId) => attention.watch(owner, { source: "agent", agentId, sessionId }), gateway: agentGateway, owners, devices, streams, deviceStreams, submissions, readImage });
   const captures = new CaptureAssetStore(config.defaultCwd);
@@ -106,7 +108,7 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   const workItemRoutes = createWorkItemRoutes({ inbox: { dir: inboxDir, computerName }, retentionDays: config.retentionDays, root: config.defaultCwd, captures, owners, devices, streams, deviceStreams, openHandoff: openHandoffTarget({ gateway: agentGateway, desktop: desktopControl, codex: store }) });
   // A route may still await its upstream's first frame before reply.send(stream).
   // Cancel adapters before HTTP drain, otherwise onClose cannot release that wait.
-  app.addHook("preClose", async () => { await awakeMonitor.stop(); voice.stop(); attention.stop(); workItemRoutes.cancelHandoffs(); for (const stream of streams) stream.destroy(); await Promise.all([agentGateway.stop(), desktopControl.messageQueue?.stop()]); });
+  app.addHook("preClose", async () => { sessionSurvey.stop(); await awakeMonitor.stop(); voice.stop(); attention.stop(); workItemRoutes.cancelHandoffs(); for (const stream of streams) stream.destroy(); await Promise.all([agentGateway.stop(), desktopControl.messageQueue?.stop()]); });
   app.addHook("onClose", async () => { store.close(); await Promise.all([desktopControl.stop(), liveTurns.stop(), live.stop?.(), workItemRoutes.stop(), captures.drain()]); });
 
   await app.register(cors, {
@@ -456,7 +458,7 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   app.get("/api/threads", async (request) => {
     const query = z.object({ limit: z.coerce.number().int().positive().max(200).default(120), offset: z.coerce.number().int().min(0).default(0), query: z.string().max(200).default(""), range: z.enum(["recent", "all"]).default("recent") }).parse(request.query);
     const rows = await store.listThreads(query.limit + 1, query.offset, query.query, query.range === "recent" ? Date.now() - 30 * 86400_000 : 0);
-    const threads = rows.slice(0, query.limit);
+    const threads = await store.withThreadDigests(rows.slice(0, query.limit));
     return { threads, hasMore: rows.length > query.limit, nextOffset: query.offset + threads.length };
   });
 

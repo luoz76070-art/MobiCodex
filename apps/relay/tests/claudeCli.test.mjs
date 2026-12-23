@@ -175,3 +175,22 @@ test('installed official SDK reads isolated records with no login, network or ch
   });
   assert.deepEqual(JSON.parse(stdout), { sessions: 1, messages: 2, processAttempts: 0, networkAttempts: 0, nativePackages: 0 });
 });
+
+test('Claude CLI list uses a matching watched snapshot without reading history, and omits state for desktop-owned or changed records', async t => {
+  const f = await fixture(t, 1, 60_000), info = f.infos[0], id = info.sessionId;
+  f.rows.set(id, [row(id, 1, 'Synthetic answer'), row(id, 3, [{ type: 'tool_use', name: 'Read' }])]);
+  const list = async () => (await f.adapter.listSessions()).sessions[0];
+  assert.ok(!Object.hasOwn(await list(), 'state'));
+  const off = await f.adapter.watchSession(id, () => {}, () => {});
+  const reads = f.calls.filter(([name]) => name === 'messages').length;
+  const watched = await list();
+  assert.equal(watched.state, 'idle');
+  assert.equal(watched.preview, 'Synthetic answer');
+  f.registered.add(id);
+  assert.ok(!Object.hasOwn(await list(), 'state'));
+  f.registered.delete(id);
+  info.lastModified++;
+  assert.ok(!Object.hasOwn(await list(), 'state'));
+  assert.equal(f.calls.filter(([name]) => name === 'messages').length, reads);
+  off();
+});

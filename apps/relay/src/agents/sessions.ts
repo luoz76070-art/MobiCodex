@@ -1,6 +1,7 @@
 import type { ActivityEvidence } from "../../../../shared/activityEvidence.js";
 import type { LastTurn } from "../../../../shared/lastTurn.js";
-export type AgentSession = { id: string; title: string; directory: string; updatedAt: string; desktopOpen?: boolean };
+export type AgentSessionState = "running" | "waiting" | "failed" | "idle";
+export type AgentSession = { id: string; title: string; directory: string; updatedAt: string; desktopOpen?: boolean; state?: AgentSessionState; preview?: string };
 export type AgentMessage = { id: string; timestamp: string; role: string; text: string; kind: string; turnId?: string; phase?: "commentary" | "final_answer" };
 export type AgentQuestion = {
   id: string; status: "pending" | "submitted" | "uncertain";

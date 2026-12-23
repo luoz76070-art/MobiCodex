@@ -617,3 +617,31 @@ test('the socket client picks the live description of the same service', async (
   await same.refresh(); assert.equal(same.writable, true);
   same.stop(); await control.close();
 });
+
+test('CC Desk lists waiting, running, idle and legacy rows, using only an open or matching remembered transcript', async t => {
+  const fake = await service();
+  const run = { id: randomUUID(), status: 'running', connectionId: 'synthetic' };
+  const waiting = fake.session(randomUUID(), 'waiting', MAC, { activeRun: { ...run, waiting: 'approval' } });
+  const running = fake.session(randomUUID(), 'running', MAC, { activeRun: run });
+  const idle = fake.session(randomUUID(), 'idle', MAC);
+  const legacy = fake.session(randomUUID(), 'legacy', MAC, { activeRun: undefined });
+  const instance = adapter(fake, null, {}, { lingerMs: 5 });
+  t.after(async () => { await instance.stop(); await fake.close(); });
+  const list = async () => new Map((await instance.listSessions()).sessions.map(row => [row.id, row]));
+  let rows = await list();
+  assert.equal(instance.snapshot().state, 'connected');
+  assert.deepEqual([waiting, running, idle, legacy].map(id => rows.get(id).state), ['waiting', 'running', 'idle', undefined]);
+  assert.ok(!Object.hasOwn(rows.get(legacy), 'state'));
+  fake.record(idle, run.id, { type: 'text.delta', messageId: randomUUID(), text: 'Synthetic answer' });
+  fake.record(idle, run.id, { type: 'run.status', status: 'failed' });
+  const watched = await watcher(instance, idle);
+  rows = await list();
+  assert.equal(rows.get(idle).state, 'failed');
+  assert.equal(rows.get(idle).preview, watched.last().lastTurn.reason.message);
+  watched.close();
+  await until(() => ![...fake.peers].some(peer => peer.subscription === idle));
+  assert.equal((await list()).get(idle).state, 'failed');
+  fake.sessions.get(idle).updatedAt = new Date(Date.now() + 60_000).toISOString();
+  assert.equal((await list()).get(idle).state, 'idle');
+  assert.equal(fake.frames.filter(frame => frame.type === 'session.subscribe').length, 1);
+});
