@@ -12,7 +12,7 @@ import { EmptyState } from "../shared/EmptyState";
 import { ListSkeleton, MessageSkeleton } from "../shared/Skeleton";
 import { WorkItemsPage } from "../features/workItems/WorkItemsPage";
 import { NewThreadProjectPicker } from "../features/threads/NewThreadProjectPicker";
-import { hasSessionActivity, withoutSessionActivity } from "../features/threads/sessionList";
+import { withoutSessionActivity } from "../features/threads/sessionList";
 import { ThreadRow } from "../features/threads/ThreadRow";
 import { SidebarScrim } from "../features/threads/SidebarScrim";
 import type { HandoffTarget } from '../../../../shared/handoff';
@@ -384,7 +384,6 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
   const [resizingPane, setResizingPane] = useState<"side" | "top" | null>(null);
   const workspaceCache = useMemo(() => loadWorkspaceCache(scope), [scope]);
   const [threads, setThreads] = useState<ThreadSummary[]>(workspaceCache.threads);
-  const [showThreadActivityLayout, setShowThreadActivityLayout] = useState(false);
   const [threadState, setThreadState] = useState<Record<string, ThreadRuntime>>(() => loadThreadRuntimeCache(scope));
   const [cacheSaveResult, setCacheSaveResult] = useState<ThreadCacheSaveResult>({ status: "saved" });
   const newThreadProjectRef = useRef(threadState[newThreadId]?.newThreadCwd);
@@ -574,7 +573,6 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       const currentWorkspace = workspaceCacheRef.current;
       const retainedThreads = currentWorkspace.threads.filter(thread => retainCodexThread(thread.id, currentWorkspace.selectedId, getRuntime(cacheStateRef.current, thread.id)));
       const activityById = new Map(data.threads.map(thread => [thread.id, { state: thread.state, preview: thread.preview }]));
-      if (data.threads.some(hasSessionActivity)) setShowThreadActivityLayout(true);
       const mergedThreads = mergeThreads(
         activeTurns.map((turn) => threadFromLiveTurn(turn)).filter((thread): thread is ThreadSummary => Boolean(thread)),
         data.threads,
@@ -1856,7 +1854,6 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
             <SessionRangeControl range={threadRange} disabled={loading} onChange={range => { setThreadRange(range); void loadThreads({ range }); }} />
             <ProjectGroups scope={scope} agentId="codex" groups={groupedFiltered} search={query}>
               {thread => <ThreadRow key={thread.id} thread={deviceRevoked || connectionState === "error" ? withoutSessionActivity(thread) : thread} selected={selected?.id === thread.id}
-                showActivityLayout={showThreadActivityLayout}
                 activeDesktop={activeDesktopThreadId === thread.id} sourceFilter={sourceFilter}
                 onOpen={() => void openThread(thread, { closeSidebar: true })} />}
             </ProjectGroups>

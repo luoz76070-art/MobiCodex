@@ -7,10 +7,6 @@ export function withoutSessionActivity<T extends SessionListActivity>(session: T
   return summary as T;
 }
 
-export function hasSessionActivity(session: SessionListActivity) {
-  return session.state !== undefined || Boolean(session.preview);
-}
-
 export function mergeSessionList<T extends SessionListActivity & { id: string }>(
   current: T[], received: T[], silent: boolean, keep: (session: T) => boolean,
 ) {
