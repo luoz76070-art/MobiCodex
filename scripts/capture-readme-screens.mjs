@@ -58,10 +58,20 @@ buildSyntheticApp();
 await mkdir(output, { recursive: true });
 const server = await startSyntheticServer();
 let browser;
+async function nextScreen(name, theme) {
+  browser ??= await launchSyntheticBrowser();
+  return openScreen(browser, server, name, theme);
+}
+async function closeScreen(screen) {
+  await screen.context.close();
+  if (process.env.README_SCREEN_BROWSER === 'headless-shell') {
+    await browser.close();
+    browser = undefined;
+  }
+}
 try {
-  browser = await launchSyntheticBrowser();
   for (const theme of ['light', 'dark']) {
-    const screen = await openScreen(browser, server, theme === 'light' ? 'codex-session.jpg' : 'codex-session-dark.jpg', theme);
+    const screen = await nextScreen(theme === 'light' ? 'codex-session.jpg' : 'codex-session-dark.jpg', theme);
     const { page } = screen;
     // The entire small conversation fits; keep its beginning in the frame.
     await page.locator('.messages-viewport').evaluate(element => { element.scrollTop = 0; });
@@ -71,62 +81,43 @@ try {
     await assertInFrame(page.locator('.code-block').first());
     assert.match(await page.locator('.workspace-header').innerText(), /weather-app/u);
     await capture(screen, server);
-    await screen.context.close();
+    await closeScreen(screen);
   }
-  // Home page (#84): one approval that can be decided right there, one running and one finished session.
-  const picker = await openScreen(browser, server, 'agent-picker.jpg');
-  const homeItem = (key, title, more) => ({ key, source: 'agent', title, running: false, requests: [], lastTurn: null, updatedAt: syntheticData.now, ...more });
-  const homeItems = [
-    homeItem(`agent:claude:${sessionId}`, '检查天气卡片测试', { running: true, requests: [{ id: 'demo-permission', kind: 'approval',
-      title: '申请权限：运行命令', detail: 'pnpm test', risks: [], canAllow: true, canDeny: true, complete: true }] }),
-    homeItem(syntheticData.attentionNotification.key, syntheticData.attentionNotification.title, { running: true }),
-    homeItem(`desktop:${threadId}`, '完善天气卡片', { lastTurn: { status: 'completed', endedAt: syntheticData.now, reason: { message: '本轮已完成。' } } }),
-  ];
-  await picker.page.route('**/api/attention', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ items: homeItems }),
-  }));
+  const picker = await nextScreen('agent-picker.jpg');
   await picker.page.getByRole('button', { name: /点按切换 Agent/u }).click();
   await picker.page.locator('.home-header').waitFor();
   await picker.page.waitForFunction(() => [...document.querySelectorAll('.agent-tile-status')].filter(node => /\d+ 个会话/u.test(node.textContent)).length === 4);
   await assertInFrame(picker.page.getByRole('button', { name: '允许一次', exact: true }));
   await assertInFrame(picker.page.getByText('pnpm test', { exact: true }));
+  await assertInFrame(picker.page.getByRole('heading', { name: '2 件事等你处理' }));
+  await assertInFrame(picker.page.getByText(/写入 cities\.json/u));
+  await assertInFrame(picker.page.getByText(/12 项测试通过，构建成功/u));
+  assert.ok(picker.calls.has('GET /api/attention/sessions'));
   for (const label of ['Codex', 'Claude Code', 'DeepSeek', 'CC Desk']) {
     const row = picker.page.locator('.agent-tile').filter({ has: picker.page.getByText(label, { exact: true }) });
     assert.match(await row.innerText(), /\d+ 个会话/u);
     await assertInFrame(row);
   }
   await capture(picker, server);
-  await picker.context.close();
+  await closeScreen(picker);
 
-  // Compact session list (#39): a realistic multi-project list, served only to this page.
-  const base = Date.parse(syntheticData.now), ago = minutes => new Date(base - minutes * 60_000).toISOString();
-  const listSessions = [
-    ['给天气卡片加降雨概率，并补上测试', 'weather-app', 0.2, true], ['核对城市搜索结果', 'weather-app', 25],
-    ['修复登录页在横屏时的布局', 'weather-app', 60 * 20], ['发布前检查清单', 'weather-app', 60 * 30],
-    ['支付回调失败时按指数退避重试', 'shop-api', 60 * 24 * 3], ['补充订单接口的单元测试', 'shop-api', 60 * 24 * 5],
-    ['整理接口文档', 'shop-api', 60 * 24 * 40], ['写本周周报', 'notes', 90],
-    ['整理读书笔记', 'notes', 60 * 24 * 2], ['下周的发布安排', 'notes', 60 * 24 * 8],
-  ].map(([title, project, minutes, desktopOpen], index) => ({
-    id: `50000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, title, directory: `~/code/${project}`,
-    updatedAt: ago(minutes), ...(desktopOpen ? { desktopOpen } : {}),
-  }));
-  const list = await openScreen(browser, server, 'session-list.jpg');
-  await list.page.route('**/api/agents/ccdesk/sessions*', route => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ sessions: listSessions, cursor: null }),
-  }));
+  const list = await nextScreen('session-list.jpg');
   await list.page.getByRole('button', { name: /点按切换 Agent/u }).click();
   await list.page.locator('.agent-tile').filter({ has: list.page.getByText('CC Desk', { exact: true }) }).click();
   const rows = list.page.locator('.agent-session-list .agent-session-row');
-  await rows.nth(listSessions.length - 1).waitFor({ state: 'attached' });
+  await rows.nth(syntheticData.sessions.ccdesk.length - 1).waitFor({ state: 'attached' });
   const visibleRows = await rows.evaluateAll(nodes => nodes.filter(node => {
     const box = node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight;
   }).length);
   assert.ok(visibleRows >= 8, `Only ${visibleRows} session rows fit on screen`);
   await list.page.getByText('电脑上开着').first().waitFor();
+  await assertInFrame(list.page.getByText('正在运行：pnpm test', { exact: true }));
+  await assertInFrame(list.page.getByText('等你处理：写入 cities.json', { exact: true }));
+  await assertInFrame(list.page.getByText('额度用完，换个模型可以接着做', { exact: true }));
   await capture(list, server);
-  await list.context.close();
+  await closeScreen(list);
 
-  const permissions = await openScreen(browser, server, 'approval.jpg');
+  const permissions = await nextScreen('approval.jpg');
   await permissions.page.getByRole('button', { name: /点按切换 Agent/u }).click();
   await permissions.page.locator('.agent-tile').filter({ has: permissions.page.getByText('Claude Code', { exact: true }) }).click();
   await permissions.page.getByRole('button', { name: /检查天气卡片测试/u }).click();
@@ -138,9 +129,9 @@ try {
   await assertInFrame(card);
   assert.ok(permissions.calls.has(`POST /api/agents/claude/sessions/${sessionId}/stream-token`));
   await capture(permissions, server);
-  await permissions.context.close();
+  await closeScreen(permissions);
 
-  const items = await openScreen(browser, server, 'work-items.jpg');
+  const items = await nextScreen('work-items.jpg');
   await items.page.getByRole('button', { name: '更多', exact: true }).click();
   await items.page.getByRole('button', { name: '事项', exact: true }).click();
   await items.page.getByRole('dialog', { name: '事项', exact: true }).waitFor();
@@ -158,7 +149,7 @@ try {
   await assertInFrame(items.page.getByRole('dialog', { name: '事项', exact: true }));
   assert.ok(items.calls.has('POST /api/work-items/stream-token'));
   await capture(items, server);
-  await items.context.close();
+  await closeScreen(items);
   for (const kind of ['desktop', 'approval', 'work-items']) assert.ok(server.opened.get(kind) > 0, `SSE not exercised: ${kind}`);
   console.log('All six screenshots captured using synthetic API responses and live local SSE.');
 } finally {

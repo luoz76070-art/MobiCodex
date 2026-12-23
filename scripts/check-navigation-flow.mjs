@@ -94,9 +94,25 @@ try {
   browser = await launchSyntheticBrowser();
   screen = await openSyntheticPage(browser, server); // Fresh context; no navigation/legacy keys seeded.
   await step('a-选择Agent', assertPicker);
+  await step('a-首页电脑会话可点开且无内联审批', async () => {
+    await screen.page.getByRole('heading', { name: '2 件事等你处理' }).waitFor();
+    const waiting = screen.page.locator('.home-card').filter({ hasText: '核对城市搜索结果' });
+    assert.match(await waiting.innerText(), /写入 cities\.json/u);
+    assert.equal(await waiting.getByRole('button').count(), 1);
+    assert.equal(await screen.page.getByRole('button', { name: '允许一次', exact: true }).count(), 1);
+    assert.ok(screen.calls.has('GET /api/attention/sessions'));
+    await waiting.getByRole('button').click();
+    await assertNavigation('session', 'ccdesk', syntheticData.ccdesk.session.id);
+    await assertHeader(syntheticData.ccdesk.session.title, '打开会话列表');
+    await productBack();
+    await assertNavigation('agent', 'ccdesk');
+    await productBack();
+    await assertPicker();
+  });
   await step('b-Claude会话列表', async () => {
     await pickerRow('Claude Code').click();
     await assertClaudeList();
+    await sessionRows().first().getByText('等你处理：pnpm test', { exact: true }).waitFor();
   });
   await step('b-Claude会话', async () => {
     await sessionRows().first().click();
@@ -167,12 +183,24 @@ try {
     }
     await productBack(); await settings.waitFor({ state: 'detached' }); await assertPicker();
   });
+  await step('d-版本与更新页名', async () => {
+    await screen.page.locator('.home-header').getByRole('button', { name: '设置', exact: true }).click();
+    await screen.page.locator('.settings-sheet.open').getByRole('button', { name: /版本与更新/u }).click();
+    await screen.page.getByRole('heading', { name: '版本与更新', exact: true, level: 1 }).waitFor();
+    await productBack();
+    const settings = screen.page.locator('.settings-sheet.open');
+    await settings.getByRole('heading', { name: '设置', exact: true, level: 1 }).waitFor();
+    await productBack();
+    await settings.waitFor({ state: 'detached' });
+    await assertPicker();
+  });
   await step('d-根页不拦截返回', async () => { await productBack(false); await assertPicker(); });
   await step('e-Codex工作台', async () => {
     await pickerRow('Codex').click();
     await assertNavigation('agent', 'codex');
     await assertHeader('Codex', '打开线程列表');
     await screen.page.locator('.codex-shell .thread-sidebar.open').waitFor();
+    await screen.page.locator('.thread-row').getByText('12 项测试通过，构建成功', { exact: true }).waitFor();
   });
   await step('e-Codex直接返回选择Agent', async () => { await productBack(); await assertPicker(); });
   await step('f-刷新恢复选择Agent', async () => { await screen.page.reload({ waitUntil: 'domcontentloaded' }); await assertPicker(); });
@@ -191,6 +219,30 @@ try {
     await screen.page.evaluate(() => sessionStorage.clear());
     await screen.page.reload({ waitUntil: 'domcontentloaded' });
     await assertPicker();
+  });
+
+  await step('f-360宽特大字号会话行', async () => {
+    const { page } = screen;
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.locator('.home-header').getByRole('button', { name: '设置', exact: true }).click();
+    const settings = page.locator('.settings-sheet.open');
+    await settings.getByRole('button', { name: /外观与触感/u }).click();
+    await settings.getByRole('radio', { name: '特大', exact: true }).click();
+    await productBack();
+    await settings.getByRole('heading', { name: '设置', exact: true, level: 1 }).waitFor();
+    await productBack();
+    await settings.waitFor({ state: 'detached' });
+    await pickerRow('CC Desk').click();
+    await assertNavigation('agent', 'ccdesk');
+    await page.getByText('正在运行：pnpm test', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--remote-chat-scale').trim()), '1.3');
+    const rows = await sessionRows().evaluateAll(nodes => nodes.map(node => {
+      const { x, right, height } = node.getBoundingClientRect();
+      const detail = node.querySelector('.session-row-detail');
+      return x >= 0 && right <= 360 && height >= 44 && (!detail || detail.scrollWidth <= detail.clientWidth);
+    }));
+    assert.ok(rows.length >= 10 && rows.every(Boolean), 'All rows fit and can be tapped at 360px');
+    await productBack(); await assertPicker();
   });
 
   // attention.ts only registers Attention.open on native platforms. App has no

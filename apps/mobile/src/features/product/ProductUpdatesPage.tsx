@@ -53,7 +53,7 @@ export function ProductUpdatesPage({ onBack }: { onBack: () => void }) {
   return <main className="product-updates-page">
     <header className="product-updates-header">
       <button className="icon-button" aria-label="返回设置" onClick={onBack}><ArrowLeft size={24} /></button>
-      <h1>应用更新</h1>
+      <h1>版本与更新</h1>
     </header>
     <div className="product-updates-body">
       <section className="product-update-card" aria-label="应用版本">

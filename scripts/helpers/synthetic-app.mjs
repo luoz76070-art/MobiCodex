@@ -19,8 +19,9 @@ const sessionId = '20000000-0000-4000-8000-000000000001';
 // Deliberately non-secret markers: the app requires non-empty credentials, but
 // page.route handles every API request before it can reach any backend.
 const credential = 'synthetic-only';
-const thread = { id: threadId, threadName: '完善天气卡片', cwd, source: 'vscode', originator: 'Codex Desktop', updatedAt: '2026-11-16T01:58:00.000Z' };
-const threads = [thread, { ...thread, id: '10000000-0000-4000-8000-000000000002', threadName: '添加城市搜索', updatedAt: '2026-11-16T01:42:00.000Z' }];
+const thread = { id: threadId, threadName: '完善天气卡片', cwd, source: 'vscode', originator: 'Codex Desktop',
+  updatedAt: '2026-11-16T01:58:00.000Z', state: 'idle', preview: '12 项测试通过，构建成功' };
+const threads = [thread, { ...thread, id: '10000000-0000-4000-8000-000000000002', threadName: '添加城市搜索', updatedAt: '2026-11-16T01:42:00.000Z', preview: '已补齐搜索结果和空状态' }];
 const message = (id, role, text, kind = 'agentMessage', phase) => ({ id, role, text, kind, phase, turnId: 'demo-turn', timestamp: '2026-11-16T01:58:00.000Z' });
 const messages = [
   message('demo-user', 'user', '请完善天气卡片：显示温度和降雨概率，并补上测试。', 'userMessage'),
@@ -44,16 +45,44 @@ const agents = [
   { id: 'ccdesk', label: 'CC Desk' },
 ].map(agent => ({ ...agent, sessionApi: 1, state: 'connected', transport: 'synthetic' }));
 const sessions = Object.fromEntries(agents.map((agent, index) => [agent.id,
-  Array.from({ length: [3, 2, 4][index] }, (_, number) => ({
+  Array.from({ length: [3, 2][index] ?? 0 }, (_, number) => ({
     id: number === 0 ? sessionId : `20000000-0000-4000-8000-${String(number + 1).padStart(12, '0')}`,
     title: ['检查天气卡片测试', '整理城市列表', '完善加载状态', '检查无障碍标签'][number],
     directory: cwd, updatedAt: `2026-11-16T01:${['55', '48', '36'][index]}:00.000Z`,
   })),
 ]));
-const ccdeskSession = { ...sessions.ccdesk[0], id: '40000000-0000-4000-8000-000000000001', title: '核对城市搜索结果' };
-sessions.ccdesk[0] = ccdeskSession;
+Object.assign(sessions.claude[0], { state: 'waiting', preview: 'pnpm test' });
+Object.assign(sessions.claude[1], { state: 'idle', preview: '城市列表已按拼音排序。' });
+const ago = minutes => new Date(Date.parse(now) - minutes * 60_000).toISOString();
+sessions.ccdesk = [
+  ['核对城市搜索结果', 'weather-app', 25, 'waiting', '写入 cities.json'],
+  ['给天气卡片加降雨概率，并补上测试', 'weather-app', 0.2, 'running', 'pnpm test'],
+  ['修复登录页在横屏时的布局', 'weather-app', 60 * 20, 'idle', '横屏下按钮不再被遮住，已补截图'],
+  ['发布前检查清单', 'weather-app', 60 * 30, 'idle', '8 项都已核对，可以发布'],
+  ['支付回调失败时按指数退避重试', 'shop-api', 60 * 24 * 3, 'failed', '额度用完，换个模型可以接着做'],
+  ['补充订单接口的单元测试', 'shop-api', 60 * 24 * 5, 'idle', '新增 14 个用例，全部通过'],
+  ['整理接口文档', 'shop-api', 60 * 24 * 40, 'idle', '已按模块拆成 5 页'],
+  ['写本周周报', 'notes', 90, 'idle', '初稿写好了，还缺两项数据'],
+  ['整理读书笔记', 'notes', 60 * 24 * 2, 'idle', '已归成 3 个主题'],
+  ['下周的发布安排', 'notes', 60 * 24 * 8],
+].map(([title, project, minutes, state, preview], index) => ({
+  id: `40000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, title, directory: `~/code/${project}`,
+  updatedAt: ago(minutes), state, preview, ...(state === 'running' ? { desktopOpen: true } : {}),
+}));
+const [ccdeskSession, runningSession] = sessions.ccdesk;
 const attentionNotification = { key: `agent:ccdesk:${ccdeskSession.id}`, title: ccdeskSession.title };
-const attentionItems = [{ ...attentionNotification, running: true, requests: [] }];
+const attentionItems = [
+  { ...attentionNotification, running: false, requests: [], lastTurn: null, updatedAt: ccdeskSession.updatedAt },
+  { key: `agent:claude:${sessionId}`, title: sessions.claude[0].title, running: true, updatedAt: ago(1), lastTurn: null,
+    requests: [{ id: 'demo-permission', kind: 'approval', title: '申请权限：运行命令', detail: 'pnpm test',
+      risks: [], canAllow: true, canDeny: true, complete: true }] },
+];
+const attentionSessions = [
+  ...[ccdeskSession, runningSession].map(session => ({ key: `agent:ccdesk:${session.id}`, agentId: 'ccdesk', sessionId: session.id,
+    title: session.title, directory: session.directory, state: session.state, preview: session.preview, updatedAt: session.updatedAt })),
+  { key: `desktop:${threadId}`, agentId: 'codex', sessionId: threadId, title: thread.threadName, directory: thread.cwd,
+    state: thread.state, preview: thread.preview, updatedAt: thread.updatedAt },
+];
 const approval = {
   agentId: 'claude', session: sessions.claude[0], connected: true, status: 'running', activity: 'working',
   updatedAt: now, activeTurnId: 'demo-approval-turn', historyCursor: null, partialText: false,
@@ -88,7 +117,7 @@ const claudeIdle = {
     message('idle-result', 'assistant', '城市列表已按拼音排序。', 'agent_message', 'final_answer')],
   control: { token: credential, canSend: true, canSteer: false, canInterrupt: false },
 };
-export const syntheticData = { now, credential, threadId, sessionId, threads, desktop, agents, sessions, approval, ccdesk, workItems, attentionNotification, attentionItems };
+export const syntheticData = { now, credential, threadId, sessionId, threads, desktop, agents, sessions, approval, ccdesk, workItems, attentionNotification, attentionItems, attentionSessions };
 
 export function buildSyntheticApp() {
   execFileSync('corepack', ['pnpm', '--filter', '@mobile-codex/mobile', 'build'], { cwd: root, stdio: 'inherit' });
@@ -106,7 +135,8 @@ export function syntheticApiResponse(url, method) {
   const route = url.pathname;
   if (method === 'POST' && route.endsWith('/stream-token') && streamKind(route.replace(/\/stream-token$/u, '/events'))) return { streamToken: credential };
   assert.equal(method, 'GET', `Unexpected write: ${method} ${route}`);
-  if (['/api/threads', '/api/live/threads'].includes(route)) return { threads, nextOffset: threads.length, hasMore: false };
+  if (route === '/api/threads') return { threads, nextOffset: threads.length, hasMore: false };
+  if (route === '/api/live/threads') return { threads: threads.map(({ state, preview, ...summary }) => summary), nextOffset: threads.length, hasMore: false };
   if (route === '/api/connection') return { ok: true, authenticated: true };
   if (route === '/api/diagnostics') return { ok: true };
   if (route === '/api/live/turns') return { turns: [] };
@@ -119,7 +149,10 @@ export function syntheticApiResponse(url, method) {
   if (route === `/api/desktop/threads/${threadId}/delta`) return { messages: [], cursor: 7, generation: 'synthetic-generation', turnStatus: 'completed', truncated: false };
   if (route === '/api/agents') return { agents };
   if (route === '/api/attention') return { items: attentionItems };
+  if (route === '/api/attention/sessions') return { sessions: attentionSessions };
   if (route === `/api/agents/ccdesk/sessions/${ccdeskSession.id}`) return ccdesk;
+  if (route === `/api/agents/claude/sessions/${sessionId}`) return approval;
+  if (route === `/api/agents/claude/sessions/${sessions.claude[1].id}`) return claudeIdle;
   for (const agent of agents) {
     if (route === `/api/agents/${agent.id}/sessions`) return { sessions: sessions[agent.id], cursor: null };
   }
@@ -180,6 +213,7 @@ export async function startSyntheticServer({ distDirectory = dist } = {}) {
 export async function launchSyntheticBrowser() {
   const { chromium } = requireMobile('playwright-core');
   if (process.env.README_SCREEN_BROWSER === 'chrome') return chromium.launch({ channel: 'chrome', headless: true });
+  if (process.env.README_SCREEN_BROWSER === 'headless-shell') return chromium.launch({ args: ['--single-process', '--disable-gpu'] });
   const candidates = [chromium.executablePath()];
   const cache = platform() === 'darwin' ? path.join(homedir(), 'Library/Caches/ms-playwright') : path.join(homedir(), '.cache/ms-playwright');
   const installations = await readdir(cache).catch(() => []);
@@ -208,7 +242,7 @@ export function seedSyntheticStorage({ origin, theme, initial, threads, threadId
   if (initial === 'codex-session') {
     localStorage.setItem('productRemoteMode', 'codex');
     const scope = `${profile.id}:${profile.cacheNamespace}:${origin}`;
-    localStorage.setItem(`mobileCodexWorkspaceV1:${scope}`, JSON.stringify({ threads, selectedId: threadId, isNewThread: false }));
+    localStorage.setItem(`mobileCodexWorkspaceV1:${scope}`, JSON.stringify({ threads: threads.map(({ state, preview, ...summary }) => summary), selectedId: threadId, isNewThread: false }));
     // A cold start opens the agent picker; screenshots continue a running app instead.
     sessionStorage.setItem('mobileCodexLaunchV1', '1');
   }
