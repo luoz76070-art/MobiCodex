@@ -13,7 +13,7 @@ import { inlineParts, pageParts } from './helpers/page-parts.mjs';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mobile-intake-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: `export * from './apps/mobile/src/features/intake/plugin'; export { ShareSheet } from './apps/mobile/src/features/intake/ShareSheet'; export * from './apps/mobile/src/features/intake/inbox'; export { Capacitor } from '@capacitor/core'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: `export * from './apps/mobile/src/features/intake/plugin'; export { ShareSheet } from './apps/mobile/src/features/intake/ShareSheet'; export * from './apps/mobile/src/features/intake/inbox'; export { cleanTitle } from './apps/mobile/src/features/threads/model'; export { Capacitor } from '@capacitor/core'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';`, resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'intake.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')], logLevel: 'error',
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'intake.cjs'));
@@ -287,16 +287,16 @@ test('recent thread shortcuts follow updated time and skip equivalent list refre
   }
   visit(ast); assert.ok(callback);
   const calls = [], recentThreadsRef = { current: '' }, threads = [
-    { id: 'old', updatedAt: '2026-11-10T00:00:00Z' },
+    { id: 'old', threadName: 'Untitled', updatedAt: '2026-11-10T00:00:00Z' },
     { id: 'live', threadName: '手机任务', updatedAt: '2026-11-15T00:00:00Z' },
     { id: 'desktop', threadName: '桌面任务', desktop: true, updatedAt: '2026-11-14T00:00:00Z' },
-    { id: 'third', updatedAt: '2026-11-13T00:00:00Z' },
+    { id: 'third', threadName: 'Untitled', updatedAt: '2026-11-13T00:00:00Z' },
   ];
-  const run = new Function('threads', 'recentThreadsRef', 'intakeAvailable', 'Intake', 'codexAttentionKey', 'isDesktopSource', `return (${transpile('const run = ' + callback).replace(/^const run = /, '').replace(/;\s*$/, '')})();`);
-  const update = () => run(threads, recentThreadsRef, () => true, { async setRecentThreads(value) { calls.push(value); } }, (id, desktop) => `${desktop ? 'desktop' : 'live'}:${id}`, thread => thread.desktop === true);
+  const run = new Function('threads', 'recentThreadsRef', 'intakeAvailable', 'Intake', 'codexAttentionKey', 'isDesktopSource', 'cleanTitle', `return (${transpile('const run = ' + callback).replace(/^const run = /, '').replace(/;\s*$/, '')})();`);
+  const update = () => run(threads, recentThreadsRef, () => true, { async setRecentThreads(value) { calls.push(value); } }, (id, desktop) => `${desktop ? 'desktop' : 'live'}:${id}`, thread => thread.desktop === true, m.cleanTitle);
   update(); update(); await tick();
   assert.equal(calls.length, 1); assert.deepEqual(calls[0].threads, [
-    { key: 'live:live', title: '手机任务' }, { key: 'desktop:desktop', title: '桌面任务' }, { key: 'live:third', title: '线程' },
+    { key: 'live:live', title: '手机任务' }, { key: 'desktop:desktop', title: '桌面任务' }, { key: 'live:third', title: '未命名会话' },
   ]);
   threads[0].updatedAt = '2026-11-16T00:00:00Z'; update(); await tick();
   assert.equal(calls.length, 2); assert.equal(calls[1].threads[0].key, 'live:old');

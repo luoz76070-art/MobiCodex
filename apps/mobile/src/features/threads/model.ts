@@ -33,7 +33,8 @@ export function shortPath(value: string) {
 export function cleanTitle(value: string) {
   // A task written as Markdown starts with its heading marks.
   const title = value.replace(/\s+/g, " ").trim().replace(/^#{1,6} /, "");
-  return title || "Untitled";
+  // The gateway sends "Untitled" for a thread without a name.
+  return title && title !== "Untitled" ? title : "未命名会话";
 }
 
 export function groupThreadsByProject(threads: ThreadSummary[]) {
@@ -93,7 +94,7 @@ export function sourceLabel(source: string | null | undefined) {
   if (source === "appServer") return "手机";
   if (source === "cli") return "CLI";
   if (source === "exec") return "Exec";
-  return "未知";
+  return "";
 }
 
 export function sourceClass(source: string | null | undefined) {
@@ -116,9 +117,9 @@ export function isDesktopSource(thread: ThreadSummary | null | undefined) {
 }
 
 // Desktop is the usual source in All; specific filters already identify matching rows.
-// CLI/Exec/unknown remain explicit because the legacy relay filter includes them too.
+// CLI/Exec stay explicit. A source nobody recorded is only worth naming in the phone filter, which lists it too.
 export function threadSourceBadge(thread: ThreadSummary, filter: SourceFilter) {
   if (isDesktopSource(thread)) return filter === "relay" ? "电脑发起" : "";
   if (thread.source === "appServer" || isRelayOriginated(thread)) return filter === "relay" ? "" : "手机发起";
-  return sourceLabel(thread.source);
+  return sourceLabel(thread.source) || (filter === "relay" ? "来源未知" : "");
 }

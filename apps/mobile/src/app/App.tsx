@@ -45,7 +45,7 @@ import { createConnectionJournal } from "../features/connection/diagnosticJourna
 import { createPollScope } from "../features/chat/sync";
 import { createRuntimeSync } from "../features/chat/runtimeSync";
 import { messagesForRender, capMessages, mergeMessages, mergeMessagesById, turnStatusText, desktopActionText, canUseEventSource } from "../features/chat/messages";
-import { groupThreadsByProject, projectGroupLabel, mergeThreads, isDesktopSource, firstLine, sourceClass, sourceLabel, retainCodexThread, sessionInRange, sessionListRefreshMs, type SessionRange, type SourceFilter } from "../features/threads/model";
+import { cleanTitle, groupThreadsByProject, projectGroupLabel, mergeThreads, isDesktopSource, firstLine, sourceClass, sourceLabel, retainCodexThread, sessionInRange, sessionListRefreshMs, type SessionRange, type SourceFilter } from "../features/threads/model";
 import { ProjectGroups } from "../features/threads/ProjectGroups";
 import { SessionRangeControl } from "../features/threads/SessionRangeControl";
 import { profileDisplayName, profileScope, saveConnectionSettings } from "../features/connection/profiles";
@@ -464,7 +464,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
   }, [threads, query, sourceFilter, threadRange, selected?.id, threadState]);
   const groupedFiltered = useMemo(() => groupThreadsByProject(filtered), [filtered]);
 
-  const workspaceTitle = selected?.threadName || (isNewThread ? "新线程" : "Codex");
+  const workspaceTitle = (selected && cleanTitle(selected.threadName)) || (isNewThread ? "新线程" : "Codex");
   const workspaceCwd = selected?.cwd || (isNewThread ? activeRuntime.newThreadCwd : undefined);
   const workspaceProject = workspaceCwd ? projectGroupLabel(workspaceCwd) : "";
   const workspaceConnectionLabel = connectionState === "ok" ? "已连接" : connectionState === "testing" ? "正在连接" : connectionState === "error" ? "连接不上" : "未连接";
@@ -633,7 +633,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
   useEffect(() => {
     if (!intakeAvailable()) return;
     const recent = [...threads].sort((a, b) => Date.parse(b.updatedAt || "") - Date.parse(a.updatedAt || "")).slice(0, 3)
-      .map(thread => ({ key: codexAttentionKey(thread.id, isDesktopSource(thread)), title: thread.threadName || "线程" }));
+      .map(thread => ({ key: codexAttentionKey(thread.id, isDesktopSource(thread)), title: cleanTitle(thread.threadName) }));
     const serialized = JSON.stringify(recent);
     if (recentThreadsRef.current === serialized) return;
     recentThreadsRef.current = serialized;
@@ -1799,7 +1799,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
     <main className={`codex-shell ${layoutClass} ${resizingPane ? "is-resizing" : ""}`} style={shellStyle}>
       {projectPicker !== null && createPortal(<NewThreadProjectPicker endpoint={endpoint} token={token} initialCwd={projectPicker} notice={isNewThread ? activeRuntime.lastTurnError : undefined}
         onChoose={cwd => chooseNewThreadProject(cwd)} onCancel={() => chooseNewThreadProject(null)} />, document.body)}
-      {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? selected.threadName || "线程" : null} onChoose={chooseIntakeShare} onInbox={saveIntakeToInbox} onCancel={cancelIntakeShare} />, document.body)}
+      {intakeShare && createPortal(<ShareSheet key={intakeShare.id} payload={intakeShare} currentTitle={selected ? cleanTitle(selected.threadName) : null} onChoose={chooseIntakeShare} onInbox={saveIntakeToInbox} onCancel={cancelIntakeShare} />, document.body)}
       <WorkspaceHeader agentId="codex" title={workspaceTitle} subtitle={selected || isNewThread ? "Codex" : "选一个线程，或新建"} project={workspaceProject}
         connection={{ label: workspaceConnectionLabel, state: connectionState }} leading="menu" leadingLabel="打开线程列表"
         onLeading={() => setSidebarOpen(true)} onSwitchAgent={onOpenAgents} onOpenItems={onCapture} onOpenSettings={onOpenSettings} />
@@ -1879,9 +1879,9 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
               <h2>{workspaceTitle}</h2>
               <p>{chatSubtitle}</p>
               <div className="thread-meta">
-                <span className={`thread-source ${sourceClass(selected?.source ?? null)}`}>
-                  {isNewThread ? "手机新建" : sourceLabel(selected?.source ?? null)}
-                </span>
+                {(isNewThread || sourceLabel(selected?.source)) && <span className={`thread-source ${sourceClass(selected?.source ?? null)}`}>
+                  {isNewThread ? "手机新建" : sourceLabel(selected?.source)}
+                </span>}
                 {canUseDesktopIpc && <span className="watch-chip">桌面可控</span>}
                 {isDesktopHistoryOnly && <span className="watch-chip warn">{desktopViewOnly ? "只能查看" : "历史可接管"}</span>}
                 {activeRuntime.watching && <span className="watch-chip live">同步中</span>}

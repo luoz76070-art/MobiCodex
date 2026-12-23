@@ -282,7 +282,7 @@ test('U11 thread rows omit repeated paths and only label sources outside the fil
   for (const [source, filter, label] of [
     ['vscode', 'all', ''], ['vscode', 'desktop', ''], ['vscode', 'relay', '电脑发起'],
     ['appServer', 'all', '手机发起'], ['appServer', 'desktop', '手机发起'], ['appServer', 'relay', ''],
-    ['cli', 'relay', 'CLI'], ['exec', 'all', 'Exec'], [null, 'all', '未知'],
+    ['cli', 'relay', 'CLI'], ['exec', 'all', 'Exec'], [null, 'all', ''], [null, 'relay', '来源未知'],
   ]) {
     const html = render(h(ThreadRow, { ...base, sourceFilter: filter, thread: { ...base.thread, source, originator: '' } }));
     assert.match(html, /当前 会话/);
@@ -290,6 +290,7 @@ test('U11 thread rows omit repeated paths and only label sources outside the fil
     if (label) { assert.match(html, /class="thread-source /); assert.ok(html.includes(`>${label}</span>`)); }
     else assert.doesNotMatch(html, /thread-source|>桌面</);
   }
+  for (const threadName of ['Untitled', ' ']) assert.match(render(h(ThreadRow, { ...base, thread: { ...base.thread, threadName } })), />未命名会话</);
   const desktopAlias = render(h(ThreadRow, { ...base, thread: { ...base.thread, source: null } }));
   assert.doesNotMatch(desktopAlias, /thread-source/);
   let opened = 0;
