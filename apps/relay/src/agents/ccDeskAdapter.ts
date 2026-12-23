@@ -124,11 +124,13 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
 
   private listDigest(session: CcDeskSession): Pick<AgentSession, "state" | "preview"> {
     const entry = this.entries.get(session.id), run = session.activeRun;
+    // `waiting: "background"` is not for the user: Claude is done and only the background tasks it started go on.
+    const waiting = run?.status === "awaiting_approval";
     if (entry?.session && !entry.dropped && !entry.early) {
       const digest = digestSnapshot(this.view(entry));
-      return run?.waiting ? { state: "waiting", preview: digest.state === "waiting" ? digest.preview : undefined } : digest;
+      return waiting ? { state: "waiting", preview: digest.state === "waiting" ? digest.preview : undefined } : digest;
     }
-    if (run) return { state: run.waiting ? "waiting" : "running" };
+    if (run) return { state: waiting ? "waiting" : "running" };
     const saved = this.recall(session.id);
     if (saved?.updatedAt === session.updatedAt) {
       const turn = saved.transcript.lastTurn;

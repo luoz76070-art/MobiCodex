@@ -53,11 +53,15 @@ test('snapshot digest prioritizes pending input, running evidence and failure be
   assert.deepEqual(digestSnapshot({ ...base, messages: messages.slice(1) }), { state: 'idle', preview: 'Later progress' });
   const failed = { ...base, lastTurn: { status: 'failed', reason: { message: 'Synthetic error' } } };
   assert.deepEqual(digestSnapshot(failed), { state: 'failed', preview: 'Synthetic error' });
-  assert.deepEqual(digestSnapshot({ ...failed, activeTurnId: 'turn' }), { state: 'running', preview: 'Final answer' });
+  assert.deepEqual(digestSnapshot({ ...failed, activeTurnId: 'turn' }), { state: 'running', preview: 'Later progress' });
+  const asked = { role: 'user', kind: 'user_message', text: 'Next task' };
+  assert.deepEqual(digestSnapshot({ ...base, status: 'running', messages: [...messages, asked] }), { state: 'running', preview: undefined });
   assert.deepEqual(digestSnapshot({ ...failed, status: 'running', questions: [{ status: 'pending', questions: [{ question: '**Which file?**' }] }] }),
     { state: 'waiting', preview: 'Which file?' });
   assert.deepEqual(digestSnapshot({ ...base, permissions: [{ status: 'pending', resources: [], detail: '{"command":"echo sample"}' }] }),
     { state: 'waiting', preview: 'echo sample' });
+  assert.deepEqual(digestSnapshot({ ...base, permissions: [{ status: 'pending', resources: [], detail: '{"command":"rm *.log && echo *a* / b"}' }] }),
+    { state: 'waiting', preview: 'rm *.log && echo *a* / b' });
 });
 
 test('survey serves stale pages immediately, shares refreshes, and uses the longer CC Desk TTL', async t => {

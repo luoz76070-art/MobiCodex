@@ -120,7 +120,9 @@ const claudeIdle = {
 export const syntheticData = { now, credential, threadId, sessionId, threads, desktop, agents, sessions, approval, ccdesk, workItems, attentionNotification, attentionItems, attentionSessions };
 
 export function buildSyntheticApp() {
-  execFileSync('corepack', ['pnpm', '--filter', '@mobile-codex/mobile', 'build'], { cwd: root, stdio: 'inherit' });
+  // This computer's own update addresses must not reach the demo build: it may not leave localhost.
+  const env = { ...process.env, VITE_MOBILE_CODEX_UPDATE_MANIFEST_URL: '', VITE_MOBILE_CODEX_HOT_MANIFEST_URL: '' };
+  execFileSync('corepack', ['pnpm', '--filter', '@mobile-codex/mobile', 'build'], { cwd: root, stdio: 'inherit', env });
 }
 
 function streamKind(route) {

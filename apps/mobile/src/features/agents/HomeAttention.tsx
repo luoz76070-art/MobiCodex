@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import { SystemNotice } from "../../shared/SystemNotice";
 import { haptic } from "../../shared/haptics";
@@ -137,10 +137,10 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
       </article>;
     })}
     {running.length > 0 && <section className="home-section"><h2>正在跑</h2>
-      {running.map(item => <div className="home-card" key={item.key}>{row(item, item.session?.preview || relativeActivity(item.updatedAt), <span className="running-ring" role="img" aria-label="正在运行" />)}</div>)}
+      <div className="home-card">{running.map(item => <Fragment key={item.key}>{row(item, item.session?.preview || relativeActivity(item.updatedAt), <span className="running-ring" role="img" aria-label="正在运行" />)}</Fragment>)}</div>
     </section>}
     {finished.length > 0 && <section className="home-section"><h2>刚完成</h2>
-      {finished.map(item => {
+      <div className="home-card">{finished.map(item => {
         const turn = item.lastTurn;
         const time = relativeActivity(turn?.endedAt ?? item.updatedAt);
         const reason = turn && turn.status !== "completed" ? turn.reason.message.replace(/。$/u, "") : "";
@@ -148,10 +148,10 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
           : turn || item.session?.state === "failed" ? <CircleAlert className="home-state bad" size={18} aria-label="没有正常完成" /> : null;
         const preview = item.session?.preview || reason;
         const detail = sessions === null ? [preview, time].filter(Boolean).join(" · ") : preview;
-        return <div className="home-card" key={item.key}>{row(item, detail, <>
+        return <Fragment key={item.key}>{row(item, detail, <>
           {icon}{sessions !== null && <time className="home-row-time" dateTime={turn?.endedAt ?? item.updatedAt}>{time}</time>}
-        </>)}</div>;
-      })}
+        </>)}</Fragment>;
+      })}</div>
     </section>}
   </>;
 }

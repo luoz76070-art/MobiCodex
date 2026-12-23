@@ -95,7 +95,7 @@ test('a gateway without the attention list shows nothing and is not asked again'
 const desktopSession = (id, state, minute, extra = {}) => ({ key: `desktop:${id}`, agentId: 'codex', sessionId: id,
   title: `桌面会话 ${id}`, directory: '/fixture/weather-app', state, updatedAt: `2026-12-22T08:${minute}:00Z`, ...extra });
 
-test('new sessions fill gaps, active attention keeps its own key and requests, and only five recent rows finish', () => {
+test('new sessions fill gaps, active attention keeps its own key and requests, and only three recent rows finish', () => {
   const desktop = [desktopSession('same', 'waiting', '10'), desktopSession('gap', 'running', '09'),
     desktopSession('recent', 'failed', '08'), ...Array.from({ length: 7 }, (_, i) => desktopSession(`done${i}`, 'idle', `0${i}`))];
   const old = [{ ...item, key: 'live:same' }, { ...item, key: 'desktop:same', requests: [] },
@@ -104,7 +104,7 @@ test('new sessions fill gaps, active attention keeps its own key and requests, a
   assert.deepEqual(groups.waiting.map(entry => entry.key), ['live:same']);
   assert.equal(m.directApproval(groups.waiting[0]), approval);
   assert.deepEqual(groups.running.map(entry => entry.key), ['desktop:gap']);
-  assert.deepEqual(groups.finished.map(entry => entry.key), ['desktop:recent', 'desktop:done6', 'desktop:done5', 'desktop:done4', 'desktop:done3']);
+  assert.deepEqual(groups.finished.map(entry => entry.key), ['desktop:recent', 'desktop:done6', 'desktop:done5']);
   assert.deepEqual(m.groupHomeItems(old).running.map(entry => entry.key), ['desktop:same'], 'legacy feed preserves existing behavior');
 });
 

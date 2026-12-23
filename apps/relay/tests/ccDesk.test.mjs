@@ -621,7 +621,8 @@ test('the socket client picks the live description of the same service', async (
 test('CC Desk lists waiting, running, idle and legacy rows, using only an open or matching remembered transcript', async t => {
   const fake = await service();
   const run = { id: randomUUID(), status: 'running', connectionId: 'synthetic' };
-  const waiting = fake.session(randomUUID(), 'waiting', MAC, { activeRun: { ...run, waiting: 'approval' } });
+  const waiting = fake.session(randomUUID(), 'waiting', MAC, { activeRun: { ...run, status: 'awaiting_approval', waiting: 'approval' } });
+  const background = fake.session(randomUUID(), 'background', MAC, { activeRun: { ...run, waiting: 'background' } });
   const running = fake.session(randomUUID(), 'running', MAC, { activeRun: run });
   const idle = fake.session(randomUUID(), 'idle', MAC);
   const legacy = fake.session(randomUUID(), 'legacy', MAC, { activeRun: undefined });
@@ -630,7 +631,7 @@ test('CC Desk lists waiting, running, idle and legacy rows, using only an open o
   const list = async () => new Map((await instance.listSessions()).sessions.map(row => [row.id, row]));
   let rows = await list();
   assert.equal(instance.snapshot().state, 'connected');
-  assert.deepEqual([waiting, running, idle, legacy].map(id => rows.get(id).state), ['waiting', 'running', 'idle', undefined]);
+  assert.deepEqual([waiting, running, background, idle, legacy].map(id => rows.get(id).state), ['waiting', 'running', 'running', 'idle', undefined]);
   assert.ok(!Object.hasOwn(rows.get(legacy), 'state'));
   fake.record(idle, run.id, { type: 'text.delta', messageId: randomUUID(), text: 'Synthetic answer' });
   fake.record(idle, run.id, { type: 'run.status', status: 'failed' });

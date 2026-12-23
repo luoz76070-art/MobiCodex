@@ -1,3 +1,4 @@
+import { cleanTitle } from "../threads/model";
 import type { AgentSessionState } from "../threads/sessionList";
 
 /** #84: what the home page shows from `GET /api/attention`; the shapes mirror the gateway's AttentionItem. */
@@ -27,6 +28,9 @@ function attentionPriority(item: HomeItem) {
   return item.requests.length ? 3 : item.running ? 2 : 1;
 }
 
+/** Few enough that 全部会话 below stays on the first screen. */
+const finishedShown = 3;
+
 export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null = null) {
   let entries: HomeEntry[] = items;
   if (sessions !== null) {
@@ -35,7 +39,7 @@ export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null
       const key = threadKey(session.key);
       const previous = merged.get(key);
       if (!previous || session.updatedAt > previous.updatedAt) {
-        merged.set(key, { key: session.key, title: session.title, updatedAt: session.updatedAt,
+        merged.set(key, { key: session.key, title: cleanTitle(session.title), updatedAt: session.updatedAt,
           running: session.state === "running", requests: [], lastTurn: null, session });
       }
     }
@@ -53,7 +57,7 @@ export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null
   const finished = recent.filter(item => !item.requests.length && !item.running
     && (item.lastTurn || item.session?.state === "idle" || item.session?.state === "failed"));
   if (sessions !== null) finished.sort((a, b) => (b.lastTurn?.endedAt ?? b.updatedAt).localeCompare(a.lastTurn?.endedAt ?? a.updatedAt));
-  return { waiting, running, finished: sessions === null ? finished : finished.slice(0, 5) };
+  return { waiting, running, finished: sessions === null ? finished : finished.slice(0, finishedShown) };
 }
 
 /**

@@ -161,7 +161,7 @@ export class CodexStore {
     if (turnStatus === "failed") return { state: "failed", preview: previewText(lastTurn?.reason.message ?? "") };
     const state = turnStatus === "inProgress" ? "running" : turnStatus ? "idle" : undefined;
     const messages = records.flatMap(({ value, offset }) => value && typeof value === "object" ? this.toMessage(value as RolloutLine, offset) : []);
-    return { state, preview: assistantPreview(messages, "message") };
+    return { state, preview: assistantPreview(messages, state === "running", "message") };
   }
 
   async readThread(threadId: string): Promise<{ thread: CodexThreadSummary | null; messages: CodexMessage[]; lastTurn: LastTurn | null }> {
