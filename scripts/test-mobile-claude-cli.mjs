@@ -16,6 +16,7 @@ await build({ stdin: { contents: [
   "export * from './apps/mobile/src/features/agents/drafts';",
   "export { composeMessageWithAttachments } from './apps/mobile/src/features/chat/attachments';",
   "export * from './apps/mobile/src/features/threads/model';",
+  "export * from './apps/mobile/src/features/threads/sessionList';",
   "export * from './apps/mobile/src/app/navigation';",
   "export { agentSessionStatus } from './apps/mobile/src/features/chat/sessionStatusModel';",
 ].join('\n'), loader: 'ts', resolveDir: process.cwd() }, outfile: path.join(directory, 'models.cjs'), bundle: true, format: 'cjs', platform: 'node', define: { 'import.meta.env': '{}' }, nodePaths: [path.resolve('apps/mobile/node_modules')] });
@@ -45,7 +46,7 @@ function driver(name, props, overrides = {}, code = workspaceSource) {
     useState(value) { const i = cursor++; slots[i] ??= { value: typeof value === 'function' ? value() : value }; return [slots[i].value, next => { const value = typeof next === 'function' ? next(slots[i].value) : next; dirty ||= value !== slots[i].value; slots[i].value = value; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(setup, deps) { const i = cursor++, old = slots[i]; if (!old || deps.some((value, j) => value !== old.deps[j])) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: setup() }; }); },
-    window: windowPort, document: { hidden: false }, crypto: globalThis.crypto,
+    window: windowPort, document: Object.assign(new EventTarget(), { hidden: false }), crypto: globalThis.crypto,
     useDeviceRevoked: () => false, deviceRevokedMessage: '已撤销', productBeforeNavigate: 'before-navigate',
     registerVoiceAgentDrafts: () => () => {}, loadWorkspaceCache: () => ({ threads: [] }), loadReadingPositions: () => ({}), saveReadingPositions: () => {},
     setAttentionViewing() {}, agentAttentionKey: () => '', maxMessagesPerThread: 200, buildUrl: (_endpoint, route) => route,

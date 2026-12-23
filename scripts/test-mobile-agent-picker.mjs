@@ -11,7 +11,7 @@ import ts from 'typescript';
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-picker-'));
 test.after(() => fs.rm(dir, { recursive: true, force: true }));
 await build({
-  stdin: { contents: "export * from './apps/mobile/src/features/agents/agentSummary.ts'; export { AgentPickRow } from './apps/mobile/src/features/agents/AgentPickRow.tsx'; export { AgentSessionRow } from './apps/mobile/src/features/agents/AgentSessionRow.tsx'; export { formatListTime } from './apps/mobile/src/shared/format.ts'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: process.cwd(), loader: 'ts' },
+  stdin: { contents: "export * from './apps/mobile/src/features/agents/agentSummary.ts'; export { AgentPickRow } from './apps/mobile/src/features/agents/AgentPickRow.tsx'; export { AgentSessionRow } from './apps/mobile/src/features/agents/AgentSessionRow.tsx'; export { ThreadRow } from './apps/mobile/src/features/threads/ThreadRow.tsx'; export { mergeSessionList } from './apps/mobile/src/features/threads/sessionList.ts'; export { formatListTime } from './apps/mobile/src/shared/format.ts'; export { createElement } from 'react'; export { renderToStaticMarkup } from 'react-dom/server';", resolveDir: process.cwd(), loader: 'ts' },
   outfile: path.join(dir, 'picker.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', nodePaths: [path.resolve('apps/mobile/node_modules')],
 });
 const m = createRequire(import.meta.url)(path.join(dir, 'picker.cjs'));
@@ -109,9 +109,48 @@ test('#39 session row: one-line title, muted time line, where it is open', () =>
   assert.match(css, /\.agent-session-title \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;[^}]*font-weight: 500;/);
   assert.match(css, /\.agent-session-meta \{[^}]*color: var\(--muted\); font-size: var\(--font-size-12\)/);
   const workspace = readFileSync('apps/mobile/src/features/agents/AgentWorkspace.tsx', 'utf8');
-  assert.match(workspace, /\{session => <AgentSessionRow key=\{session.id\} session=\{session\}/, 'every Agent list uses the same row');
+  assert.match(workspace, /\{session => <AgentSessionRow key=\{session.id\} session=\{[^}]+session\}/, 'every Agent list uses the same row');
   assert.doesNotMatch(workspace, /toLocaleString\(\)/);
 });
+test('Agent and Codex lists share accessible activity, truncate previews and preserve badges', () => {
+  const session = { id: 's', title: '天气卡片', directory: '/fixture/weather-app', updatedAt: '2026-12-22T08:00:00Z' };
+  const thread = { id: 't', threadName: session.title, updatedAt: session.updatedAt, source: 'cli' };
+  const rows = activity => [
+    m.renderToStaticMarkup(m.createElement(m.AgentSessionRow, { session: { ...session, ...activity }, showActivityLayout: true })),
+    m.renderToStaticMarkup(m.createElement(m.ThreadRow, { thread: { ...thread, ...activity }, sourceFilter: 'all', showActivityLayout: true })),
+  ];
+  for (const [state, label, preview] of [
+    ['running', '正在运行', '正在运行：测试通过'], ['waiting', '等你处理', '等你处理：测试通过'], ['failed', '没有正常完成', '测试通过'],
+  ]) {
+    for (const html of rows({ state, preview: '测试通过' })) {
+      assert.match(html, new RegExp(`role="img" aria-label="${label}"`));
+      assert.ok(html.includes(`data-state="${state}">${preview}`));
+    }
+    for (const html of rows({ state })) assert.ok(html.includes(`data-state="${state}">${label}`));
+  }
+  for (const state of ['idle', undefined]) {
+    for (const html of rows({ state, preview: '测试通过' })) {
+      assert.doesNotMatch(html, /role="img"/);
+      assert.match(html, /class="session-row-preview"[^>]*>测试通过/);
+    }
+    const [agentHtml] = rows({ state });
+    assert.doesNotMatch(agentHtml, /session-row-detail/);
+  }
+  const codex = m.renderToStaticMarkup(m.createElement(m.ThreadRow, { thread: { ...thread, preview: '测试通过' }, sourceFilter: 'all', activeDesktop: true }));
+  assert.match(codex, /session-row-detail[^]*测试通过[^]*thread-source cli[^]*CLI[^]*当前桌面/);
+  const agent = m.renderToStaticMarkup(m.createElement(m.AgentSessionRow, { session: { ...session, desktopOpen: true, state: 'idle' } }));
+  assert.match(agent, /session-row-detail[^]*电脑上开着/);
+  const css = readFileSync('apps/mobile/src/styles.css', 'utf8');
+  assert.match(css, /\.session-row-title, \.session-row-preview \{[^}]*overflow: hidden; text-overflow: ellipsis; white-space: nowrap;/);
+});
+
+test('a silent refresh clears old activity from retained rows and accepts omitted fields', () => {
+  const old = ['missing', 'updated', 'omitted', 'expired'].map(id => ({ id, state: 'running', preview: '旧摘要' }));
+  const received = [{ id: 'updated', state: 'waiting', preview: '新摘要' }, { id: 'omitted' }, { id: 'added', state: 'idle' }];
+  assert.deepEqual(m.mergeSessionList(old, received, true, row => row.id !== 'expired'), [{ id: 'missing' }, ...received]);
+  assert.deepEqual(m.mergeSessionList(old, received, false, () => false), [old[0], received[0], received[1], old[3], received[2]]);
+});
+
 test('picker lists Codex and other Agents through the same navigation callback', () => {
   assert.match(source, /const available = \[codexAgent, \.\.\.availableAgents\(data.agents\)\]/);
   assert.match(source, /controller.current\?\.abort\(\)/);

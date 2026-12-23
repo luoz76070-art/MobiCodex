@@ -12,6 +12,7 @@ import { EmptyState } from "../shared/EmptyState";
 import { ListSkeleton, MessageSkeleton } from "../shared/Skeleton";
 import { WorkItemsPage } from "../features/workItems/WorkItemsPage";
 import { NewThreadProjectPicker } from "../features/threads/NewThreadProjectPicker";
+import { hasSessionActivity, withoutSessionActivity } from "../features/threads/sessionList";
 import { ThreadRow } from "../features/threads/ThreadRow";
 import { SidebarScrim } from "../features/threads/SidebarScrim";
 import type { HandoffTarget } from '../../../../shared/handoff';
@@ -383,6 +384,7 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
   const [resizingPane, setResizingPane] = useState<"side" | "top" | null>(null);
   const workspaceCache = useMemo(() => loadWorkspaceCache(scope), [scope]);
   const [threads, setThreads] = useState<ThreadSummary[]>(workspaceCache.threads);
+  const [showThreadActivityLayout, setShowThreadActivityLayout] = useState(false);
   const [threadState, setThreadState] = useState<Record<string, ThreadRuntime>>(() => loadThreadRuntimeCache(scope));
   const [cacheSaveResult, setCacheSaveResult] = useState<ThreadCacheSaveResult>({ status: "saved" });
   const newThreadProjectRef = useRef(threadState[newThreadId]?.newThreadCwd);
@@ -571,20 +573,26 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
       if (!options.silent || threadPage.offset <= 120) setThreadPage({ offset: data.nextOffset ?? 0, hasMore: data.hasMore ?? false, search });
       const currentWorkspace = workspaceCacheRef.current;
       const retainedThreads = currentWorkspace.threads.filter(thread => retainCodexThread(thread.id, currentWorkspace.selectedId, getRuntime(cacheStateRef.current, thread.id)));
+      const activityById = new Map(data.threads.map(thread => [thread.id, { state: thread.state, preview: thread.preview }]));
+      if (data.threads.some(hasSessionActivity)) setShowThreadActivityLayout(true);
       const mergedThreads = mergeThreads(
         activeTurns.map((turn) => threadFromLiveTurn(turn)).filter((thread): thread is ThreadSummary => Boolean(thread)),
         data.threads,
         options.append || options.silent ? currentWorkspace.threads : retainedThreads,
       ).filter(thread => sessionInRange(thread.updatedAt, range) || retainCodexThread(thread.id, currentWorkspace.selectedId, getRuntime(cacheStateRef.current, thread.id)))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
-      setThreads(mergedThreads);
+      setThreads(mergedThreads.map(thread => options.append && !activityById.has(thread.id)
+        ? thread : { ...withoutSessionActivity(thread), ...activityById.get(thread.id) }));
       setStatus(`已同步 ${mergedThreads.length} 个线程`);
       if (!options.silent) void refreshActiveDesktopThread();
       for (const turn of activeTurns) {
         applyLiveTurnSnapshot(turn.threadId, turn);
       }
     } catch (error) {
-      if (!controller.signal.aborted) setStatus(toFriendlyFetchError(error));
+      if (!controller.signal.aborted) {
+        setThreads(current => current.map(withoutSessionActivity));
+        setStatus(toFriendlyFetchError(error));
+      }
     } finally {
       parent.removeEventListener("abort", abort);
       if (threadListRequestRef.current === controller) { threadListRequestRef.current = null; if (!controller.signal.aborted) setLoading(false); }
@@ -1757,6 +1765,8 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
         recordComputer(connection, data);
         setConnectionState((current) => (current === "testing" ? current : "ok"));
       } catch (error) {
+        if (cancelled) return;
+        setThreads(current => current.map(withoutSessionActivity));
         setConnectionState((current) => (current === "testing" ? current : "error"));
         setStatus(`后台连接检查失败：${toFriendlyFetchError(error)}`);
       } finally {
@@ -1845,7 +1855,8 @@ function Workspace({ navigation, onSelectSession, settingsOpen, preferences, onO
           <PullToRefresh className="thread-list" label="Codex 线程列表" onRefresh={() => loadThreads()}>
             <SessionRangeControl range={threadRange} disabled={loading} onChange={range => { setThreadRange(range); void loadThreads({ range }); }} />
             <ProjectGroups scope={scope} agentId="codex" groups={groupedFiltered} search={query}>
-              {thread => <ThreadRow key={thread.id} thread={thread} selected={selected?.id === thread.id}
+              {thread => <ThreadRow key={thread.id} thread={deviceRevoked || connectionState === "error" ? withoutSessionActivity(thread) : thread} selected={selected?.id === thread.id}
+                showActivityLayout={showThreadActivityLayout}
                 activeDesktop={activeDesktopThreadId === thread.id} sourceFilter={sourceFilter}
                 onOpen={() => void openThread(thread, { closeSidebar: true })} />}
             </ProjectGroups>

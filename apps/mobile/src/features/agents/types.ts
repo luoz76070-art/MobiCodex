@@ -1,8 +1,9 @@
+import type { SessionListActivity } from "../threads/sessionList";
 import type { ActivityEvidence } from "../../../../../shared/activityEvidence.js";
 import type { CodexMessage } from "../../app/types";
 import type { LastTurn } from "../../../../../shared/lastTurn";
 
-export type AgentSession = { id: string; title: string; directory: string; updatedAt: string; desktopOpen?: boolean };
+export type AgentSession = SessionListActivity & { id: string; title: string; directory: string; updatedAt: string; desktopOpen?: boolean };
 export type AgentQuestion = {
   id: string; status: "pending" | "submitted" | "uncertain";
   unavailableReason?: string | null;

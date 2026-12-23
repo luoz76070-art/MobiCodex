@@ -572,8 +572,11 @@ test('workspace metadata restores selected thread without waiting for network an
   const values = new Map(), previous = globalThis.localStorage;
   globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
   try {
-    saveWorkspaceCache('a', { threads: [{ id: 'selected', threadName: 'cached selected' }], selectedId: 'selected', isNewThread: false });
+    saveWorkspaceCache('a', { threads: [{ id: 'selected', threadName: 'cached selected', state: 'running', preview: 'synthetic activity' }], selectedId: 'selected', isNewThread: false });
     assert.equal(loadWorkspaceCache('a').threads[0].id, 'selected');
+    assert.doesNotMatch(values.get('mobileCodexWorkspaceV1:a'), /"state"|"preview"/);
+    values.set('mobileCodexWorkspaceV1:older', JSON.stringify({ threads: [{ id: 'old', threadName: 'Old', state: 'waiting', preview: 'stale' }] }));
+    assert.deepEqual(loadWorkspaceCache('older').threads, [{ id: 'old', threadName: 'Old' }]);
     assert.equal(loadWorkspaceCache('a').selectedId, 'selected');
     assert.equal(loadWorkspaceCache('b').selectedId, null);
   } finally { globalThis.localStorage = previous; }
