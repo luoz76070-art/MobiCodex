@@ -1,7 +1,7 @@
 import type { HandoffAgent, HandoffPreview, HandoffRecord, HandoffRequest, HandoffReceipt, HandoffResolution, HandoffTarget } from '../../../../../shared/handoff';
 import type { ThreadSummary } from '../../app/types';
 import type { WorkItem } from '../../../../../shared/workItem';
-import { isDesktopSource } from '../threads/model';
+import { cleanTitle, isDesktopSource } from '../threads/model';
 export type HandoffSend = <T>(route: string, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown) => Promise<T>;
 export const handoffLabels = { sending: '正在发送', submitted: '已提交，等待接收确认', queued: '排队中', delivered: '已送达', unknown: '结果不明', rejected: '未发送 / 已拒绝' };
 export const agentLabels: Record<HandoffAgent, string> = { codex: 'Codex 桌面端', claude: 'Claude', deepseek: 'DeepSeek', opencode: 'OpenCode' };
@@ -15,7 +15,7 @@ export function handoffClient(send: HandoffSend) {
     async sessions(agentId: HandoffAgent, search = '', cursor: string | null = null): Promise<{ sessions: HandoffTarget[]; cursor: string | null }> {
       if (agentId === 'codex') {
         const data = await send<{ threads: ThreadSummary[]; hasMore: boolean; nextOffset: number }>(`/api/threads?limit=100&range=all&offset=${Number(cursor) || 0}&query=${encodeURIComponent(search)}`);
-        return { sessions: data.threads.filter(isDesktopSource).filter(t => t.cwd).map(t => ({ agentId, sessionId: t.id, title: t.threadName, cwd: t.cwd! })), cursor: data.hasMore ? String(data.nextOffset) : null };
+        return { sessions: data.threads.filter(isDesktopSource).filter(t => t.cwd).map(t => ({ agentId, sessionId: t.id, title: cleanTitle(t.threadName), cwd: t.cwd! })), cursor: data.hasMore ? String(data.nextOffset) : null };
       }
       const params = new URLSearchParams({ search, ...(cursor ? { cursor } : {}), ...(agentId === 'deepseek' ? { range: 'all' } : {}) });
       const data = await send<{ sessions: { id: string; title: string; directory: string }[]; cursor: string | null }>(`/api/agents/${agentId}/sessions?${params}`);
