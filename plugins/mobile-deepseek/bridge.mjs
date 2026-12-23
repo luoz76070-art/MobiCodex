@@ -416,7 +416,7 @@ export function createDeepSeekBridge(ctx, config, createUserMessage, harnessVers
       if (req.method === 'GET' && url.pathname === '/activity') return json({ running: ctx.agents.list().filter(allowed).filter(agent => agent.status === 'running').length });
       if (req.method === 'GET' && url.pathname === '/sessions') {
         if (catalog) return json(await catalog.list(url.searchParams.get('search'), url.searchParams.get('cursor'), controller.signal, url.searchParams.get('range') ?? 'recent'));
-        const sessions = ctx.agents.list().filter(allowed).slice(0, 128).map(session); return json({ sessions, cursor: null });
+        const sessions = ctx.agents.list().filter(allowed).slice(0, 128).map(agent => ({ ...session(agent), running: agent.status === 'running' })); return json({ sessions, cursor: null });
       }
       const match = /^\/sessions\/([0-9a-f-]{36})\/(events|history|messages|interrupt|questions\/([0-9a-f-]{36})\/respond|permissions\/([0-9a-f-]{36})\/respond|queue\/([0-9a-f-]{36})\/cancel)$/u.exec(url.pathname);
       if (!match || !uuid.test(match[1])) throw fail('NOT_FOUND', 404);

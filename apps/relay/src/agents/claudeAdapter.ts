@@ -1,3 +1,4 @@
+import { digestSnapshot } from "./sessionDigest.js";
 import { activityEvidence, type ActivityEvidence } from "../store/activityEvidence.js";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
@@ -109,7 +110,10 @@ export class ClaudeAdapter implements AgentAdapter, SessionAdapter {
   async listSessions(search = "", cursor?: string) {
     this.running(); this.expire();
     if (cursor) throw agentError("CLAUDE_HISTORY_UNAVAILABLE", 409);
-    return { sessions: [...this.entries.values()].filter(e => e.connected).map(e => this.session(e))
+    return { sessions: [...this.entries.values()].filter(e => e.connected).map(e => {
+      const snapshot = this.view(e);
+      return { ...snapshot.session, ...digestSnapshot(snapshot) };
+    })
       .filter(e => `${e.title}\n${e.directory}`.toLowerCase().includes(search.toLowerCase())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), cursor: null };
   }
   async readHistory(_sessionId: string, _cursor: string): Promise<{ messages: AgentMessage[]; cursor: string | null }> { throw agentError("CLAUDE_HISTORY_UNAVAILABLE", 409); }

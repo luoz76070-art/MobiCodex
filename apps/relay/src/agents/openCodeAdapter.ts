@@ -1,3 +1,4 @@
+import { digestSnapshot } from "./sessionDigest.js";
 import { activityEvidence, type ActivityEvidence } from "../store/activityEvidence.js";
 import { LastTurnCache, makeLastTurn } from "../store/lastTurn.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -84,7 +85,11 @@ export class OpenCodeAdapter implements AgentAdapter, SessionAdapter {
     const result = await this.client.json(`/api/session?${query}`, sessionsSchema);
     this.assertRunning();
     const sessions = result.data.flatMap(session => {
-      try { return [sessionView(session, this.client.config.directory)]; } catch { return []; }
+      try {
+        const view = sessionView(session, this.client.config.directory);
+        const entry = this.entries.get(view.id);
+        return [entry?.snapshot?.connected && this.current(entry) ? { ...view, ...digestSnapshot(entry.snapshot) } : view];
+      } catch { return []; }
     });
     const verified = this.host?.verified !== false;
     this.state = { ...this.state, state: "connected", errorCode: null, errorMessage: null, checkedAt: new Date().toISOString(),
