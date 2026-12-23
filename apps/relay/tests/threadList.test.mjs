@@ -57,7 +57,7 @@ test('a newly written old Codex session returns to the recent catalog without re
 test('Codex HTTP recent/all lists filter before paging and report an exact final page', async t => {
   const f = await fixture(t, [1, 45]);
   const app = await createRelayServer({ logger: false,
-    config: { host: '127.0.0.1', port: 0, token: 'synthetic-range-admin', codexHome: f.root, defaultCwd: f.root },
+    config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-range-admin', codexHome: f.root, defaultCwd: f.root },
     services: { store: f.store, desktopControl: { stop: async () => {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} } },
   });
   t.after(() => app.close());

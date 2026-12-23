@@ -14,7 +14,7 @@ const mutation = expectedRevision => ({ mutationId: randomUUID(), expectedRevisi
 const creation = (captureId, assetIds, mode = 'image') => ({ uid: randomUUID(), ...mutation(0), title: '事项', detail: '用户说明', kind: 'task', assets: [], codeRefs: [], capture: { id: captureId, mode, createdAt: new Date().toISOString(), assetIds, rawTranscript: mode === 'voice' ? '不能丢失的原文' : null } });
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'capture-'));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
     store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} }, desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} },
   } });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); await fs.rm(root, { recursive: true, force: true }); });

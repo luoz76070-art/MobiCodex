@@ -70,20 +70,20 @@ jobs:
           set -o pipefail
           pnpm test:verification 2>&1 | tee ci-artifacts/quality/test-verification.log
 
-      - name: Run knowledge base regression
+      - name: Run the full gateway test suite
         run: |
           set -o pipefail
-          pnpm test:knowledge 2>&1 | tee ci-artifacts/quality/test-knowledge.log
+          pnpm test:relay 2>&1 | tee ci-artifacts/quality/test-relay.log
 
       - name: Run message reconciliation regression
         run: |
           set -o pipefail
           pnpm test:messages 2>&1 | tee ci-artifacts/quality/test-messages.log
 
-      - name: Run attention and session survey regression
+      - name: Run the mobile test suite
         run: |
           set -o pipefail
-          pnpm test:attention 2>&1 | tee ci-artifacts/quality/test-attention.log
+          pnpm test:mobile 2>&1 | tee ci-artifacts/quality/test-mobile.log
 
       - name: Run CC Desk control regression
         run: |

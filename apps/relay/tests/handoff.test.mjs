@@ -26,7 +26,7 @@ async function fixture(t) {
     followThread() { return () => { closed++; }; }, getStreamSnapshot: desktopSnapshot,
     onStreamSnapshot(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async sendMessage(body) { calls.push({ agentId: 'codex', target: body.threadId, text: body.message, id: body.clientMessageId, delivery: body.mode }); if (gate) await gate; return { ok: true, delivery: outcome }; } };
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
     store: { close() {}, getThreadSummary: async id => id === sessionId ? { id, threadName: '目标会话', cwd, source: 'vscode', originator: 'desktop' } : null },
     live: { stop: async () => {} }, liveTurns: { stop: async () => {} }, desktopControl: desktop,
     agentGateway: { stop: async () => {}, sessions: adapter, snapshot: () => ['claude','deepseek','opencode'].map(id => ({ id, sessionApi: 1 })) },

@@ -43,7 +43,7 @@ test('HTTP image route uses authenticated thread cwd, rejects unauthenticated pa
   const { root, project } = await fixture(t);
   const id = '11111111-1111-4111-8111-111111111111';
   const app = await createRelayServer({ logger: false,
-    config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root },
+    config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root },
     services: { store: { getThreadSummary: async key => key === id ? { id, cwd: project } : null, close() {} }, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } },
   });
   t.after(() => app.close());
@@ -81,7 +81,7 @@ test('Codex HTTP images allow only files explicitly rendered by the same assista
   await fs.writeFile(file, records.map(row => JSON.stringify(row)).join('\n') + '\n');
   await fs.writeFile(path.join(sessions, `rollout-${other}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id: other, cwd: project } }) + '\n');
   const app = await createRelayServer({ logger: false,
-    config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: home, defaultCwd: root },
+    config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: home, defaultCwd: root },
     services: { desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } },
   });
   t.after(() => app.close());

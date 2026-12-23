@@ -17,7 +17,7 @@ async function within(promise, ms = 1000) {
 }
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'work-item-route-'));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root },
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root },
     services: { store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} },
       desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} } } });
   const controllers = [];

@@ -13,7 +13,7 @@ import { png } from './fixtures/capture.mjs';
 const day = 86_400_000;
 const exists = file => fs.access(file).then(() => true, () => false);
 async function server(t, root) {
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: {
     store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} }, desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} },
   } });
   let closed = false; const close = async () => { if (!closed) { closed = true; app.server.closeAllConnections(); await app.close(); } };
