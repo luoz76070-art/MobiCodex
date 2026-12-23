@@ -161,7 +161,7 @@ test('SSE routes retain CORS, authorization and listener cleanup', { timeout: 80
     status: async () => ({ ok: true }), getStreamSnapshot: () => snapshot, stop: async () => {},
     onStreamSnapshot(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   };
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: secret, codexHome: '/does-not-exist-isolated-test', defaultCwd: root }, services: { desktopControl: desktop, liveTurns: turns } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: secret, codexHome: '/does-not-exist-isolated-test', defaultCwd: root }, services: { desktopControl: desktop, liveTurns: turns } });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); });
   const base = await app.listen({ host: '127.0.0.1', port: 0 });
   for (const [tokenPath, eventPath, kind] of [

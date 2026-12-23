@@ -245,6 +245,7 @@ test('HTTP status is passive and authenticated; only an administrator may probe'
   const f = await fixture(t);
   const gateway = new AgentGateway([new CodexExistingServerAdapter(f.client)]);
   const app = await createRelayServer({ logger: false, config: {
+    keepAwake: false,
     host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(f.root, 'no-sessions'), defaultCwd: f.root,
   }, services: { agentGateway: gateway, desktopControl: { stop: async () => {} } } });
   t.after(() => app.close());

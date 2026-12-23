@@ -429,7 +429,7 @@ for (const method of ['turn/completed', 'disconnect']) test(`Relay ${method} inv
 
 test('authenticated HTTP + native socket flow answers an original request and rejects stale replay', async t => {
   const f = await fixture(t);
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: f.root, defaultCwd: f.root }, services: { store: f.store, desktopControl: f.control, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: f.root, defaultCwd: f.root }, services: { store: f.store, desktopControl: f.control, liveTurns: { stop: async () => {} } } });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); });
   await f.follow(); const input = f.input();
   const url = `/api/desktop/threads/${threadId}/user-inputs/${input.id}/respond`;
@@ -453,7 +453,7 @@ test('malformed patches cannot leave an old form actionable', async t => {
 for (const status of ['inProgress', 'completed']) test(`real HTTP SSE carries ${status} questions and releases its native subscription`, async t => {
   const state = asyncState(); state.turns[0].status = status;
   const f = await fixture(t, state);
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: f.root, defaultCwd: f.root }, services: { store: f.store, desktopControl: f.control, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: f.root, defaultCwd: f.root }, services: { store: f.store, desktopControl: f.control, liveTurns: { stop: async () => {} } } });
   const abort = new AbortController();
   t.after(async () => { abort.abort(); app.server.closeAllConnections(); await app.close(); });
   const auth = { authorization: 'Bearer synthetic-admin' };

@@ -34,7 +34,7 @@ test('all registered SessionAdapters bind authenticated image reads to the curre
   });
   const gateway = new AgentGateway(adapters);
   assert.ok(gateway.snapshot().every(row => row.sessionApi === 1));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root },
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root },
     services: { agentGateway: gateway, store: { close() {} }, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   const base = await app.listen({ host: '127.0.0.1', port: 0 });
   const controllers = [];

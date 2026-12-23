@@ -11,7 +11,7 @@ import { limits } from '../dist/workItems/schema.js';
 const NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}\.json$/;
 async function fixture(t, extra = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'inbox-route-'));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root, ...extra(root) },
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root, ...extra(root) },
     gateway: { snapshot: () => ({ instanceId: 'fixture' }), displayName: '合成电脑', diagnostics: () => ({}), managerKey: 'm'.repeat(32), requestStop() {} },
     services: { store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} },
       desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} } } });

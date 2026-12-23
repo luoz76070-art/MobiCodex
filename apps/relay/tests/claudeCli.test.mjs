@@ -152,7 +152,7 @@ test('stop during an SDK read prevents a late snapshot or restarted polling', as
 test('default HTTP factory wires config, authentication, plugin registration lookup and read-only 409 responses', async t => {
   const f = await fixture(t), id = f.infos[0].sessionId;
   const config = { host: '', port: 0, token: 'synthetic-admin', codexHome: path.join(f.root, 'empty-codex'), defaultCwd: f.root, claudeCli: { directories: [f.allowed] }, claude: { bridgeToken: 'synthetic-bridge-key-'.repeat(3) } };
-  const app = await createRelayServer({ logger: false, config, services: { claudeCliSdk: f.sdk, desktopControl: { stop: async () => {} } } }); t.after(() => app.close());
+  const app = await createRelayServer({ logger: false, config: { ...config, keepAwake: false }, services: { claudeCliSdk: f.sdk, desktopControl: { stop: async () => {} } } }); t.after(() => app.close());
   const auth = { authorization: `Bearer ${config.token}` }, route = '/api/agents/claude-cli/sessions';
   assert.equal((await app.inject({ url: route })).statusCode, 401);
   assert.equal((await app.inject({ url: '/api/agents', headers: auth })).json().agents.find(agent => agent.id === 'claude-cli').label, 'Claude CLI');

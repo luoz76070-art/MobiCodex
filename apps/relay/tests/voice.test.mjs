@@ -231,7 +231,7 @@ test('lost HTTP response is recovered for both stages with exactly one provider 
       calls++; started(); options.signal.addEventListener('abort', () => { aborted = true; });
       return new Promise(resolve => { release = () => resolve(stage === 'transcribe' ? Response.json({ output: { text: '同一段文本' } }) : response('同一段文本')); });
     });
-    const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+    const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
     t.after(async () => { app.server.closeAllConnections(); await app.close(); });
     const headers = { authorization: 'Bearer synthetic-admin', 'content-type': 'application/json' };
     await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { qwenKey: config.qwenKey, deepseekKey: config.deepseekKey } });
@@ -264,7 +264,7 @@ test('voice parsing capacity is released before awaiting the provider, while new
     if (!hold) return response('done');
     started(); return new Promise(resolve => { release = () => resolve(response('done')); });
   });
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const headers = { authorization: 'Bearer synthetic-admin', 'content-type': 'application/json' };
   await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { deepseekKey: config.deepseekKey } });
@@ -295,7 +295,7 @@ test('private credentials preserve independent keys, survive reload and reject u
 test('HTTP wiring authenticates first, isolates settings, redacts errors and removes revoked device credentials', async t => {
   const root = await temporary(t); const keys = [];
   const voice = new VoiceService(async (_url, options) => { keys.push(options.headers.Authorization); return response('只分析，不执行'); });
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   assert.equal((await app.inject({ method: 'POST', url: '/api/voice/config', headers: { 'content-type': 'application/json' }, payload: '{bad' })).statusCode, 401);
   const admin = { authorization: 'Bearer synthetic-admin' };
@@ -369,7 +369,7 @@ test('third-party requests use configured model and standard chat parameters wit
 
 test('changing a configured URL without a replacement key returns a stable HTTP error and preserves config', async t => {
   const root = await temporary(t);
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => assert.fail('no paid request')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => assert.fail('no paid request')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const headers = { authorization: 'Bearer synthetic-admin' };
   await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { deepseekKey: 'synthetic-original' } });
@@ -428,7 +428,7 @@ test('stages classify provider failures without leaking response bodies and reje
 
 test('Qwen target guard is enforced by production HTTP config route', async t => {
   const root = await temporary(t);
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => assert.fail('no paid request')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => assert.fail('no paid request')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const headers = { authorization: 'Bearer synthetic-admin' };
   await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { qwenKey: 'synthetic-old-key' } });
@@ -500,7 +500,7 @@ test('count and UTF-8 byte caps reject new work without evicting recoverable res
 
 test('paired-device result queries are isolated and revocation removes completed and pending results', async t => {
   const root = await temporary(t), voice = new VoiceService(async () => response('private text'));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const admin = { authorization: 'Bearer synthetic-admin' };
   async function pair() {
@@ -523,7 +523,7 @@ test('paired-device result queries are isolated and revocation removes completed
 test('concurrent body parsing is still bounded before parsing malformed JSON', async t => {
   const root = await temporary(t); let release, started;
   const ready = new Promise(resolve => { started = resolve; });
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => response('done')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice: new VoiceService(async () => response('done')), desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   app.addHook('preParsing', (request, _reply, payload, done) => {
     if (request.headers['x-hold-parser']) { release = () => done(null, payload); started(); }
@@ -544,7 +544,7 @@ test('ASR 502 is cached; explicit retry with the same recording and a new id cal
     supplierAudio.push(JSON.parse(options.body).input.messages[0].content[0].input_audio.data);
     return supplierAudio.length === 1 ? new Response('synthetic failure', { status: 502 }) : Response.json({ output: { text: '第二次转写成功' } });
   });
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const headers = { authorization: 'Bearer synthetic-admin' };
   await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { qwenKey: config.qwenKey } });
@@ -565,7 +565,7 @@ test('ASR 502 is cached; explicit retry with the same recording and a new id cal
 test('ASR routes validate references before calling provider and recover hinted results without reupload', async t => {
   const root = await temporary(t), bodies = [];
   const voice = new VoiceService(async (_url, options) => { bodies.push(JSON.parse(options.body)); return response('同一段文本'); });
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'empty'), defaultCwd: root }, services: { voice, desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} } } });
   t.after(() => app.close());
   const headers = { authorization: 'Bearer synthetic-admin' };
   await app.inject({ method: 'POST', url: '/api/voice/config', headers, payload: { qwenKey: config.qwenKey, qwenModel: 'qwen3-asr-flash' } });

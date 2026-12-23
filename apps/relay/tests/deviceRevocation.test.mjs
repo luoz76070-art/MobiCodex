@@ -27,7 +27,7 @@ async function fixture(t, { cleanup, watch } = {}) {
     return () => agent.off('snapshot', publish);
   } };
   const app = await createRelayServer({ logger: false,
-    config: { host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root },
+    config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'empty'), defaultCwd: root },
     services: { store: { close() {}, readThreadDelta: async (_id, cursor) => ({ messages: [], cursor: cursor + 1, generation: 'fixture' }) }, liveTurns: turns, desktopControl: { stop: async () => {}, status: async () => ({}),
       messageQueue: { stop: async () => {}, revoke: cleanup ?? (async () => {}) },
       getStreamSnapshot: () => snapshot,

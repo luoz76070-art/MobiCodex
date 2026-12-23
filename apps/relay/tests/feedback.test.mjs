@@ -17,7 +17,7 @@ async function fixture(t, extra = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'feedback-'));
   const dataDirectory = path.join(root, 'private-data'), workspace = path.join(root, 'project');
   await fs.mkdir(workspace);
-  const app = await createRelayServer({ logger: false, config: { host: 'localhost', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'no-sessions'), defaultCwd: workspace, dataDirectory,
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: 'localhost', port: 0, token: 'synthetic-admin', codexHome: path.join(root, 'no-sessions'), defaultCwd: workspace, dataDirectory,
     ...(extra.feedback ? { feedback: extra.feedback, feedbackHide: ['relay.example.net'] } : {}) },
     services: { desktopControl: { stop: async () => {} }, liveTurns: { stop: async () => {} }, ...(extra.issues ? { feedbackIssues: extra.issues } : {}) } });
   t.after(async () => { await app.close(); await fs.rm(root, { recursive: true, force: true }); });

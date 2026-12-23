@@ -12,7 +12,7 @@ async function server(handler) { const value = http.createServer(handler); value
 function url(value) { return `http://127.0.0.1:${value.address().port}`; }
 async function fixture(t, knowledgeBase) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-route-'));
-  const app = await createRelayServer({ logger: false, config: { host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'codex'), defaultCwd: root, knowledgeBase }, services: { store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} }, desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} } } });
+  const app = await createRelayServer({ logger: false, config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'admin-fixture', codexHome: path.join(root, 'codex'), defaultCwd: root, knowledgeBase }, services: { store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} }, desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } }, agentGateway: { stop: async () => {} } } });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); await fs.rm(root, { recursive: true, force: true }); });
   const request = (method, route, payload, token = 'admin-fixture') => app.inject({ method, url: route, ...(payload === undefined ? {} : { payload }), headers: { authorization: `Bearer ${token}` } });
   const pairing = (await request('POST', '/api/pairing')).json();

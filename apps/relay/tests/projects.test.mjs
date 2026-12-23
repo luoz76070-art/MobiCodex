@@ -25,7 +25,7 @@ async function fixture(t) {
     } });
   const liveTurns = new LiveTurnController(fallback, () => client);
   const app = await createRelayServer({ logger: false,
-    config: { host: '127.0.0.1', port: 0, token: 'synthetic-project-admin', codexHome: home, defaultCwd: fallback },
+    config: { keepAwake: false, host: '127.0.0.1', port: 0, token: 'synthetic-project-admin', codexHome: home, defaultCwd: fallback },
     services: { store, liveTurns, live: { stop: async () => {} },
       desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {} }, onStreamSnapshot: () => () => {}, followThread: () => () => {}, getStreamSnapshot: () => null },
       agentGateway: { stop: async () => {}, snapshot: () => [], sessions: () => ({}) } },
