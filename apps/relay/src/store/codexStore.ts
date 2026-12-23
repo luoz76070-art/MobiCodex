@@ -6,6 +6,8 @@ import { readJsonlWindow } from "./jsonl.js";
 import { turnProgress, type TurnProgress } from "./turnActivity.js";
 import { LastTurnCache, type LastTurn } from "./lastTurn.js";
 import { RolloutImageReferences } from "./imageReferences.js";
+import { assistantPreview, previewText } from "../agents/sessionDigest.js";
+import type { AgentSessionState } from "../agents/sessions.js";
 
 export type CodexThreadSummary = {
   id: string;
@@ -15,6 +17,8 @@ export type CodexThreadSummary = {
   source: string | null;
   originator: string | null;
   rolloutPath: string | null;
+  state?: AgentSessionState;
+  preview?: string;
 };
 
 export type CodexMessage = {
@@ -50,6 +54,8 @@ export type CodexThreadDelta = TurnProgress & {
   reset?: boolean;
 };
 
+type ThreadDigest = Pick<CodexThreadSummary, "state" | "preview">;
+
 type SessionIndexRow = {
   id?: string;
   thread_name?: string;
@@ -73,9 +79,11 @@ export class CodexStore {
   private readonly headReads = new Map<string, Promise<RolloutLine[]>>();
   private readonly heads = new Map<string, { signature: string; lines: RolloutLine[] }>();
 
+  private readonly tailDigests = new Map<string, { signature: string; reading: Promise<ThreadDigest> }>();
+
   constructor(private readonly codexHome: string) { this.index = new RolloutIndex(path.join(codexHome, "sessions")); }
 
-  close() { this.index.close(); this.turnResults.clear(); }
+  close() { this.index.close(); this.turnResults.clear(); this.tailDigests.clear(); }
 
 
   async getThreadSummary(threadId: string): Promise<CodexThreadSummary | null> {
@@ -97,7 +105,7 @@ export class CodexStore {
       candidates.set(row.id, { id: row.id, name: row.thread_name ?? null, updatedAt: Date.parse(row.updated_at ?? "") || 0, file: null });
     }
     for (const entry of files) {
-      const id = extractThreadIdFromRolloutName(entry.file) ?? (await this.readSessionMeta(entry.file))?.id;
+      const id = extractThreadIdFromRolloutName(entry.file) ?? (await this.readSessionMeta(entry.file).catch(() => null))?.id;
       if (!id) continue;
       const previous = candidates.get(id), rollout = laterRollout(previous?.rollout, entry);
       candidates.set(id, { id, name: previous?.name ?? null, file: rollout.file, rollout, updatedAt: Math.max(entry.mtimeMs, previous?.updatedAt ?? 0) });
@@ -107,16 +115,53 @@ export class CodexStore {
     const matching = [];
     for (const candidate of ordered) {
       if (needle) {
-        const name = candidate.name ?? (candidate.file ? await this.extractThreadName(candidate.file) : "Untitled");
+        const name = candidate.name ?? (candidate.file ? await this.extractThreadName(candidate.file).catch(() => "Untitled") : "Untitled");
         if (!`${name} ${candidate.id}`.toLowerCase().includes(needle)) continue;
       }
       matching.push(candidate);
       if (matching.length >= offset + limit) break;
     }
     return Promise.all(matching.slice(offset, offset + limit).map(async candidate => {
-      if (candidate.file) return this.readThreadSummary(candidate.id, candidate.file, candidate.updatedAt);
+      if (candidate.file) {
+        const summary = await this.readThreadSummary(candidate.id, candidate.file, candidate.updatedAt).catch(() => null);
+        if (summary) return summary;
+      }
       return { id: candidate.id, threadName: candidate.name ?? "Untitled", updatedAt: new Date(candidate.updatedAt).toISOString(), cwd: null, source: null, originator: null, rolloutPath: null };
     }));
+  }
+
+  async withThreadDigests(threads: CodexThreadSummary[], now = Date.now()): Promise<CodexThreadSummary[]> {
+    let budget = 12;
+    return Promise.all(threads.map(async thread => {
+      const file = thread.rolloutPath;
+      if (!file || Date.parse(thread.updatedAt) < now - 86_400_000 || budget <= 0) return thread;
+      budget--;
+      try {
+        const stat = await fs.stat(file);
+        const signature = `${stat.mtimeMs}:${stat.size}`;
+        let cached = this.tailDigests.get(file);
+        if (cached?.signature !== signature) {
+          cached = { signature, reading: this.readThreadDigest(file, stat.size) };
+          this.tailDigests.set(file, cached);
+          if (this.tailDigests.size > 64) this.tailDigests.delete(this.tailDigests.keys().next().value!);
+        }
+        const digest = await cached.reading.catch(error => {
+          if (this.tailDigests.get(file) === cached) this.tailDigests.delete(file);
+          throw error;
+        });
+        const state = digest.state === "running" && stat.mtimeMs < now - 15 * 60_000 ? undefined : digest.state;
+        return { ...thread, ...(state ? { state } : {}), ...(digest.preview ? { preview: digest.preview } : {}) };
+      } catch { return thread; }
+    }));
+  }
+
+  private async readThreadDigest(file: string, size: number): Promise<ThreadDigest> {
+    const { records } = await readJsonlWindow(file, { before: size, maxBytes: 128 * 1024, strictTailBudget: true });
+    const { turnStatus, lastTurn } = turnProgress(records);
+    if (turnStatus === "failed") return { state: "failed", preview: previewText(lastTurn?.reason.message ?? "") };
+    const state = turnStatus === "inProgress" ? "running" : turnStatus ? "idle" : undefined;
+    const messages = records.flatMap(({ value, offset }) => value && typeof value === "object" ? this.toMessage(value as RolloutLine, offset) : []);
+    return { state, preview: assistantPreview(messages, "message") };
   }
 
   async readThread(threadId: string): Promise<{ thread: CodexThreadSummary | null; messages: CodexMessage[]; lastTurn: LastTurn | null }> {
@@ -292,7 +337,7 @@ export class CodexStore {
       const signature = `${stat.ino}:${stat.birthtimeMs}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
       const cached = this.heads.get(file);
       if (cached?.signature === signature) return cached.lines;
-      const lines = (await this.readHeadLines(file, 160)).flatMap(line => parseJson<RolloutLine>(line));
+      const lines = (await this.readHeadLines(file, 160)).flatMap(line => parseJson<RolloutLine>(line)).filter(line => line && typeof line === "object");
       this.heads.set(file, { signature, lines });
       if (this.heads.size > 1000) this.heads.delete(this.heads.keys().next().value!);
       return lines;
