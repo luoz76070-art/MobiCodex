@@ -13,8 +13,10 @@ const scope = `screens:synthetic:${origin}`;
 function storageFixture(initial) {
   const values = new Map();
   const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
-  const seed = () => vm.runInNewContext(`(${seedSyntheticStorage.toString()})(${JSON.stringify({ ...syntheticData, origin, theme: 'light', initial })})`, { localStorage, location: { origin } });
-  return { values, seed };
+  const sessionValues = new Map();
+  const sessionStorage = { setItem: (key, value) => sessionValues.set(key, String(value)) };
+  const seed = () => vm.runInNewContext(`(${seedSyntheticStorage.toString()})(${JSON.stringify({ ...syntheticData, origin, theme: 'light', initial })})`, { localStorage, sessionStorage, location: { origin } });
+  return { values, sessionValues, seed };
 }
 
 test('clean startup seeds only a synthetic connection, without legacy/navigation/session state', () => {
@@ -42,8 +44,9 @@ test('README seed retains the original Codex conversation, theme and legacy migr
   const f = storageFixture('codex-session'); f.seed();
   assert.equal(f.values.get('productRemoteMode'), 'codex');
   assert.equal(f.values.get('themeMode'), 'light');
+  assert.equal(f.sessionValues.get('mobileCodexLaunchV1'), '1');
   assert.deepEqual(JSON.parse(f.values.get(`mobileCodexWorkspaceV1:${scope}`)), {
-    threads: syntheticData.threads, selectedId: syntheticData.threadId, isNewThread: false,
+    threads: syntheticData.threads.map(({ state, preview, ...summary }) => summary), selectedId: syntheticData.threadId, isNewThread: false,
   });
   const before = [...f.values]; f.seed(); assert.deepEqual([...f.values], before);
 });
@@ -58,6 +61,11 @@ test('CC Desk sessions, snapshot, stream token and attention key share the exact
   assert.equal(item.key, `agent:ccdesk:${session.id}`);
   assert.equal(syntheticData.attentionNotification.title, session.title);
   assert.ok(Array.isArray(item.requests));
+  const home = response('/api/attention/sessions').sessions.find(entry => entry.key === item.key);
+  assert.equal(home.sessionId, session.id);
+  assert.equal(home.state, 'waiting');
+  assert.equal(home.preview, session.preview);
+  assert.equal(response('/api/threads').threads[0].preview, '12 项测试通过，构建成功');
   assert.deepEqual(response(`/api/agents/ccdesk/sessions/${session.id}/stream-token`, 'POST'), { streamToken: syntheticData.credential });
 });
 

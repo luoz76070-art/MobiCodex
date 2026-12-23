@@ -31,7 +31,8 @@ export function shortPath(value: string) {
 }
 
 export function cleanTitle(value: string) {
-  const title = value.replace(/\s+/g, " ").trim();
+  // A task written as Markdown starts with its heading marks.
+  const title = value.replace(/\s+/g, " ").trim().replace(/^#{1,6} /, "");
   return title || "Untitled";
 }
 

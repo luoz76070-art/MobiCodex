@@ -80,6 +80,11 @@ jobs:
           set -o pipefail
           pnpm test:messages 2>&1 | tee ci-artifacts/quality/test-messages.log
 
+      - name: Run attention and session survey regression
+        run: |
+          set -o pipefail
+          pnpm test:attention 2>&1 | tee ci-artifacts/quality/test-attention.log
+
       - name: Run CC Desk control regression
         run: |
           set -o pipefail

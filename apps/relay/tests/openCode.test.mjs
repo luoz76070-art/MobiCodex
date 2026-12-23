@@ -506,3 +506,18 @@ test('S2 OpenCode evidence requires an attributable active run and clears across
   f.emit('session.reasoning.delta', { sessionID, delta: 'LATE_PRIVATE' }); await sleep(40);
   assert.equal(f.latest().activityEvidence, null, 'events older than the new input cannot revive old activity');
 });
+
+test('OpenCode list uses only ready snapshots for state and preview', async t => {
+  const f = await fixture(t);
+  const list = async () => (await f.adapter.listSessions()).sessions.find(row => row.id === sessionID);
+  assert.ok(!Object.hasOwn(await list(), 'state'));
+  const close = await f.follow();
+  assert.equal((await list()).state, 'waiting');
+  f.state.questions = []; f.state.permissions = []; f.emit();
+  await until(() => !f.latest().questions.length && !f.latest().permissions.length);
+  const row = await list();
+  assert.equal(row.state, 'running');
+  assert.equal(row.preview, f.latest().messages.filter(m => m.role === 'assistant' && m.kind === 'agent_message').at(-1)?.text);
+  close();
+  assert.ok(!Object.hasOwn(await list(), 'state'));
+});

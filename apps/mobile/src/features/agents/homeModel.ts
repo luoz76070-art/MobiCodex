@@ -1,3 +1,6 @@
+import { cleanTitle } from "../threads/model";
+import type { AgentSessionState } from "../threads/sessionList";
+
 /** #84: what the home page shows from `GET /api/attention`; the shapes mirror the gateway's AttentionItem. */
 export type HomeRequest = {
   id: string; kind: "approval" | "question"; title: string; detail: string;
@@ -11,13 +14,50 @@ export type HomeItem = {
   updatedAt: string;
 };
 
-export function groupHomeItems(items: HomeItem[]) {
-  const recent = [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return {
-    waiting: recent.filter(item => item.requests.length > 0),
-    running: recent.filter(item => !item.requests.length && item.running),
-    finished: recent.filter(item => !item.requests.length && !item.running && item.lastTurn),
-  };
+export type HomeSession = {
+  key: string; agentId: string; sessionId: string; title: string; directory: string;
+  state: AgentSessionState; preview?: string; updatedAt: string;
+};
+type HomeEntry = HomeItem & { session?: HomeSession };
+
+function threadKey(key: string) {
+  return key.startsWith("live:") ? `desktop:${key.slice(5)}` : key;
+}
+
+function attentionPriority(item: HomeItem) {
+  return item.requests.length ? 3 : item.running ? 2 : 1;
+}
+
+/** Few enough that 全部会话 below stays on the first screen. */
+const finishedShown = 3;
+
+export function groupHomeItems(items: HomeItem[], sessions: HomeSession[] | null = null) {
+  let entries: HomeEntry[] = items;
+  if (sessions !== null) {
+    const merged = new Map<string, HomeEntry>();
+    for (const session of sessions) {
+      const key = threadKey(session.key);
+      const previous = merged.get(key);
+      if (!previous || session.updatedAt > previous.updatedAt) {
+        merged.set(key, { key: session.key, title: cleanTitle(session.title), updatedAt: session.updatedAt,
+          running: session.state === "running", requests: [], lastTurn: null, session });
+      }
+    }
+    for (const item of items) {
+      if (!item.running && !item.requests.length && !item.lastTurn) continue;
+      const key = threadKey(item.key), previous = merged.get(key);
+      if (!previous || previous.session || attentionPriority(item) > attentionPriority(previous)
+        || (attentionPriority(item) === attentionPriority(previous) && item.updatedAt > previous.updatedAt)) merged.set(key, item);
+    }
+    entries = [...merged.values()];
+  }
+  const recent = [...entries].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const waiting = recent.filter(item => item.requests.length || item.session?.state === "waiting");
+  const running = recent.filter(item => !item.requests.length && item.running);
+  const finished = recent.filter(item => !item.requests.length && !item.running
+    && (item.lastTurn || item.session?.state === "idle" || item.session?.state === "failed"));
+  if (sessions !== null) finished.sort((a, b) => (b.lastTurn?.endedAt ?? b.updatedAt).localeCompare(a.lastTurn?.endedAt ?? a.updatedAt));
+  return { waiting, running, finished: sessions === null ? finished : finished.slice(0, finishedShown) };
 }
 
 /**

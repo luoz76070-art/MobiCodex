@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import { SystemNotice } from "../../shared/SystemNotice";
 import { haptic } from "../../shared/haptics";
@@ -7,9 +7,10 @@ import { parseAttentionKey } from "../notify/attention";
 import { AgentIcon } from "./AgentIcon";
 import { relativeActivity } from "./agentSummary";
 import type { Agent } from "./catalog";
-import { directApproval, groupHomeItems, respondFailure, waitingLabel, type HomeItem, type HomeRequest } from "./homeModel";
+import { directApproval, groupHomeItems, respondFailure, waitingLabel, type HomeItem, type HomeRequest, type HomeSession } from "./homeModel";
 
 const refreshMs = 4_000;
+const sessionRefreshMs = 10_000;
 /** A decided request may still be listed for a moment while the session catches up. */
 const settleMs = 8_000;
 
@@ -23,6 +24,8 @@ type Props = {
 /** 等你处理 / 正在跑 / 刚完成. Gateways without `/api/attention` simply show none of it. */
 export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Props) {
   const [items, setItems] = useState<HomeItem[] | null>(null);
+  const [sessions, setSessions] = useState<HomeSession[] | null>(null);
+  const reloadSessions = useRef<() => void>(() => {});
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const acting = useRef(false), decided = useRef(new Map<string, number>());
@@ -59,6 +62,35 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
   }, [endpoint, token]);
   useEffect(() => { if (refresh) reload.current(); }, [refresh]);
 
+  useEffect(() => {
+    setSessions(null);
+    if (!token) return;
+    const controller = new AbortController();
+    let timer = 0, loading = false, unsupported = false;
+    const load = async () => {
+      window.clearTimeout(timer);
+      if (loading || unsupported || controller.signal.aborted || document.hidden) return;
+      loading = true;
+      try {
+        const data = await apiGet<{ sessions: HomeSession[] }>(buildUrl(endpoint, "/api/attention/sessions"), token, controller.signal);
+        if (!controller.signal.aborted && Array.isArray(data.sessions)) setSessions(data.sessions);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        unsupported = (error as { status?: number } | null)?.status === 404;
+        if (unsupported) setSessions(null);
+      } finally {
+        loading = false;
+        if (!unsupported && !controller.signal.aborted && !document.hidden) timer = window.setTimeout(() => void load(), sessionRefreshMs);
+      }
+    };
+    const onVisibility = () => void load();
+    reloadSessions.current = onVisibility;
+    void load();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { controller.abort(); window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
+  }, [endpoint, token]);
+  useEffect(() => { if (refresh) reloadSessions.current(); }, [refresh]);
+
   async function respond(item: HomeItem, request: HomeRequest, decision: "allow" | "deny") {
     if (acting.current || offline) return;
     acting.current = true; setBusy(true); setNotice("");
@@ -73,8 +105,8 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
     finally { acting.current = false; setBusy(false); reload.current(); }
   }
 
-  if (!items) return null;
-  const { waiting, running, finished } = groupHomeItems(items);
+  if (!items && !sessions) return null;
+  const { waiting, running, finished } = groupHomeItems(items ?? [], sessions);
   const row = (item: HomeItem, detail: string, end: ReactNode) => {
     const target = parseAttentionKey(item.key), agentId = target?.agentId ?? "codex";
     const agent = agents.find(entry => entry.id === agentId)?.label ?? agentId;
@@ -90,6 +122,9 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
     {notice && <p className="home-notice" role="status">{notice}</p>}
     {waiting.map(item => {
       const direct = directApproval(item), [first] = item.requests;
+      if (item.session) return <article className="home-card" key={item.key}>
+        {row(item, item.session.preview || "点开会话处理", <span className="attention-tag">等你处理</span>)}
+      </article>;
       return <article className="home-card" key={item.key}>
         {row(item, relativeActivity(item.updatedAt), <span className="attention-tag">{waitingLabel(item)}</span>)}
         {direct ? <>
@@ -102,11 +137,21 @@ export function HomeAttention({ endpoint, token, agents, refresh, onOpen }: Prop
       </article>;
     })}
     {running.length > 0 && <section className="home-section"><h2>正在跑</h2>
-      {running.map(item => <div className="home-card" key={item.key}>{row(item, relativeActivity(item.updatedAt), <span className="running-ring" role="img" aria-label="正在运行" />)}</div>)}
+      <div className="home-card">{running.map(item => <Fragment key={item.key}>{row(item, item.session?.preview || relativeActivity(item.updatedAt), <span className="running-ring" role="img" aria-label="正在运行" />)}</Fragment>)}</div>
     </section>}
     {finished.length > 0 && <section className="home-section"><h2>刚完成</h2>
-      {finished.map(item => <div className="home-card" key={item.key}>{row(item, `${item.lastTurn!.status === "completed" ? "" : item.lastTurn!.reason.message.replace(/。$/u, "") + " · "}${relativeActivity(item.lastTurn!.endedAt)}`,
-        item.lastTurn!.status === "completed" ? <Check className="home-state ok" size={18} aria-label="已完成" /> : <CircleAlert className="home-state bad" size={18} aria-label="没有正常完成" />)}</div>)}
+      <div className="home-card">{finished.map(item => {
+        const turn = item.lastTurn;
+        const time = relativeActivity(turn?.endedAt ?? item.updatedAt);
+        const reason = turn && turn.status !== "completed" ? turn.reason.message.replace(/。$/u, "") : "";
+        const icon = turn?.status === "completed" ? <Check className="home-state ok" size={18} aria-label="已完成" />
+          : turn || item.session?.state === "failed" ? <CircleAlert className="home-state bad" size={18} aria-label="没有正常完成" /> : null;
+        const preview = item.session?.preview || reason;
+        const detail = sessions === null ? [preview, time].filter(Boolean).join(" · ") : preview;
+        return <Fragment key={item.key}>{row(item, detail, <>
+          {icon}{sessions !== null && <time className="home-row-time" dateTime={turn?.endedAt ?? item.updatedAt}>{time}</time>}
+        </>)}</Fragment>;
+      })}</div>
     </section>}
   </>;
 }

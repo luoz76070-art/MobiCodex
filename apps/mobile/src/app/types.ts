@@ -1,8 +1,9 @@
+import type { SessionListActivity } from "../features/threads/sessionList";
 import type { ActivityEvidence } from "../../../../shared/activityEvidence";
 
 import type { LastTurn } from "../../../../shared/lastTurn";
 
-export type ThreadSummary = {
+export type ThreadSummary = SessionListActivity & {
   id: string;
   threadName: string;
   updatedAt: string;

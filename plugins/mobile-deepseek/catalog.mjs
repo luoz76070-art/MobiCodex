@@ -36,7 +36,7 @@ export function createDeepSeekCatalog(ctx, token, retained = () => false) {
     for (const item of result.items) {
       const row = remember(item); if (!row) continue;
       if (seen.has(row.session.id)) throw fail('PROTOCOL_ERROR', 502);
-      seen.add(row.session.id); resultRows.push(row.session);
+      seen.add(row.session.id); resultRows.push({ ...row.session, running: row.running });
     }
     cached = resultRows.sort((a,b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id)); cacheUntil = Date.now() + 15_000;
     return cached;
@@ -69,7 +69,7 @@ export function createDeepSeekCatalog(ctx, token, retained = () => false) {
         sessions = cut.sessions; offset = cut.offset;
       } else {
         const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
-        sessions = (await load(signal)).filter(row => (range === 'all' || Date.parse(row.updatedAt) >= cutoff || rows.get(row.id)?.running || retained(row.id))
+        sessions = (await load(signal)).filter(row => (range === 'all' || Date.parse(row.updatedAt) >= cutoff || row.running || retained(row.id))
           && (!query || `${row.title}\n${row.directory}`.toLowerCase().includes(query)));
       }
       return { sessions: sessions.slice(offset, offset + 50), cursor: offset + 50 < sessions.length ? issue(lists, { sessions, offset: offset + 50, query, range }, 16) : null };

@@ -1,3 +1,4 @@
+import { digestSnapshot } from "./sessionDigest.js";
 import type { AgentAdapter, AgentStatus } from "./agentGateway.js";
 import { DeepSeekClient } from "./deepSeekClient.js";
 import { defaultDeepSeekHostPaths, deepSeekIncompatibleMessage, deepSeekUnreachableMessage, deepSeekUnverifiedNotice, readDeepSeekInstall, type DeepSeekHostPaths } from "./deepSeekHost.js";
@@ -64,7 +65,13 @@ export class DeepSeekAdapter implements AgentAdapter, SessionAdapter {
     if (cursor && !all) throw agentError("DEEPSEEK_CURSOR_UNSUPPORTED", 400);
     const query = new URLSearchParams({ ...(all && search ? { search } : {}), ...(all && cursor ? { cursor } : {}), ...(all && range ? { range } : {}) });
     const result = await this.client.json("/sessions" + (query.size ? `?${query}` : ""), deepSeekSessions);
-    return { ...result, sessions: result.sessions.filter(session => (all || session.directory === this.client.config.directory) && (all || !search || session.title.toLowerCase().includes(search.toLowerCase()))) };
+    const sessions = result.sessions.filter(session => (all || session.directory === this.client.config.directory)
+      && (all || !search || session.title.toLowerCase().includes(search.toLowerCase()))).map(({ running, ...session }) => {
+      const snapshot = this.entries.get(session.id)?.snapshot;
+      if (snapshot?.connected) return { ...session, ...digestSnapshot(snapshot) };
+      return running === undefined ? session : { ...session, state: running ? "running" as const : "idle" as const };
+    });
+    return { sessions, cursor: result.cursor };
   }
   async readHistory(id: string, cursor: string) {
     if (this.client.config.scope !== "all") throw agentError("DEEPSEEK_HISTORY_UNAVAILABLE", 409);

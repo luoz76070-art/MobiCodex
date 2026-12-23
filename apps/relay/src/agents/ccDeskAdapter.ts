@@ -1,3 +1,4 @@
+import { assistantPreview, digestSnapshot, previewText } from "./sessionDigest.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -7,7 +8,7 @@ import { CcDeskConnection, type CcDeskConnectionOptions, type CcDeskSnapshot } f
 import { CcDeskControl } from "./ccDeskControl.js";
 import { CCDESK_KEYCHAIN_SERVICE, ccDeskId, type CcDeskConfig, type CcDeskServerMessage, type CcDeskSession } from "./ccDeskProtocol.js";
 import { CcDeskTranscript } from "./ccDeskTranscript.js";
-import { agentError, type AgentDelivery, type AgentOperation, type AgentSessionSnapshot, type SessionAdapter } from "./sessions.js";
+import { agentError, type AgentDelivery, type AgentOperation, type AgentSession, type AgentSessionSnapshot, type SessionAdapter } from "./sessions.js";
 
 const run = promisify(execFile);
 const WATCHES = 8;
@@ -33,7 +34,7 @@ export type CcDeskDependencies = {
   lingerMs?: number;
   rememberMs?: number;
 };
-type Remembered = { transcript: CcDeskTranscript; at: number };
+type Remembered = { transcript: CcDeskTranscript; updatedAt: string; at: number };
 
 /** Reads the service token from the login keychain, where `mobile-codex ccdesk login` put it. */
 export async function keychainToken(account: string) {
@@ -108,15 +109,35 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
     connection.close();
     // A service that shows each computer only its own sessions shows none to a reader that cannot say which it is.
     if (!connection.device && !sessions.length) throw agentError("CCDESK_CONTROL_UNAVAILABLE", 409);
+    if (!this.stopped) this.state = { ...this.state, state: "connected", loadedSessions: { count: sessions.length, hasMore: false },
+      checkedAt: new Date().toISOString(), errorCode: null };
     const needle = search.trim().toLowerCase();
     return {
       sessions: sessions
         .filter(session => !needle || `${session.title}\n${session.projectPath}\n${session.device?.name ?? ""}`.toLowerCase().includes(needle))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         .map(session => ({ id: session.id, title: this.onThisMac(session) ? session.title : `${session.title}（${session.device?.name ?? "另一台电脑"}）`,
-          directory: session.projectPath, updatedAt: session.updatedAt })),
+          directory: session.projectPath, updatedAt: session.updatedAt, ...this.listDigest(session) })),
       cursor: null,
     };
+  }
+
+  private listDigest(session: CcDeskSession): Pick<AgentSession, "state" | "preview"> {
+    const entry = this.entries.get(session.id), run = session.activeRun;
+    // `waiting: "background"` is not for the user: Claude is done and only the background tasks it started go on.
+    const waiting = run?.status === "awaiting_approval";
+    if (entry?.session && !entry.dropped && !entry.early) {
+      const digest = digestSnapshot(this.view(entry));
+      return waiting ? { state: "waiting", preview: digest.state === "waiting" ? digest.preview : undefined } : digest;
+    }
+    if (run) return { state: waiting ? "waiting" : "running" };
+    const saved = this.recall(session.id);
+    if (saved?.updatedAt === session.updatedAt) {
+      const turn = saved.transcript.lastTurn;
+      if (turn?.status === "failed") return { state: "failed", preview: previewText(turn.reason.message ?? "") };
+      return { ...(run === null ? { state: "idle" as const } : {}), preview: assistantPreview(saved.transcript.list()) };
+    }
+    return run === null ? { state: "idle" } : {};
   }
 
   async readHistory(id: string, cursor: string) {
@@ -273,7 +294,7 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
 
   private remember(entry: Entry) {
     this.remembered.delete(entry.id);
-    this.remembered.set(entry.id, { transcript: entry.transcript, at: Date.now() });
+    this.remembered.set(entry.id, { transcript: entry.transcript, updatedAt: entry.session!.updatedAt, at: Date.now() });
     for (const id of this.remembered.keys()) {
       if (this.remembered.size <= REMEMBERED) break;
       this.remembered.delete(id);

@@ -1,3 +1,4 @@
+import { digestSnapshot } from "./sessionDigest.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -77,7 +78,14 @@ export class ClaudeCliAdapter implements AgentAdapter, SessionAdapter {
     const sorted = [...located.values()].sort((a, b) => b.info.lastModified - a.info.lastModified || a.info.sessionId.localeCompare(b.info.sessionId));
     const remaining = sorted.filter(({ info }) => !after || after.kind === "list" && (info.lastModified < after.time || info.lastModified === after.time && info.sessionId.localeCompare(after.id) > 0));
     const page = remaining.slice(0, pageSize), last = page.at(-1)?.info;
-    const sessions = await Promise.all(page.map(item => this.view(item)));
+    const sessions = await Promise.all(page.map(async item => {
+      const session = await this.view(item);
+      if (session.desktopOpen) return session;
+      const cached = this.entries.get(session.id)?.snapshot;
+      const snapshot = this.runtime?.owns(session.id) ? this.runtime.snapshot(session.id)
+        : cached?.session.updatedAt === session.updatedAt ? cached : undefined;
+      return snapshot ? { ...session, ...digestSnapshot(snapshot) } : session;
+    }));
     this.running();
     return { sessions, cursor: remaining.length > pageSize && last ? this.encode({ kind: "list", search: query, time: last.lastModified, id: last.sessionId }) : null };
   }

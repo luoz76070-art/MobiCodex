@@ -533,3 +533,17 @@ test('F5 Claude bridge count reads registered lifecycle even without phone subsc
   f.emit([{ type: 'state', turnId: 'synthetic-running', activity: 'thinking' }]); assert.equal(f.adapter.runningCount(), 1);
   f.emit([{ type: 'state', turnId: null, activity: 'thinking' }]); assert.equal(f.adapter.runningCount(), 0);
 });
+
+test('Claude list uses registered turn state and projects preview only from available text', async t => {
+  const f = fixture(t);
+  const list = async () => (await f.adapter.listSessions()).sessions[0];
+  assert.equal((await list()).state, 'idle');
+  assert.equal((await list()).preview, undefined);
+  const close = await f.ready();
+  f.emit([{ type: 'state', turnId: 'synthetic-turn', activity: 'working' }]);
+  const row = await list();
+  assert.equal(row.state, 'running');
+  assert.equal(row.preview, 'Synthetic answer');
+  close();
+  assert.equal((await list()).preview, undefined);
+});

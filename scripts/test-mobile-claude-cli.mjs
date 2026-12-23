@@ -16,6 +16,7 @@ await build({ stdin: { contents: [
   "export * from './apps/mobile/src/features/agents/drafts';",
   "export { composeMessageWithAttachments } from './apps/mobile/src/features/chat/attachments';",
   "export * from './apps/mobile/src/features/threads/model';",
+  "export * from './apps/mobile/src/features/threads/sessionList';",
   "export * from './apps/mobile/src/app/navigation';",
   "export { agentSessionStatus } from './apps/mobile/src/features/chat/sessionStatusModel';",
 ].join('\n'), loader: 'ts', resolveDir: process.cwd() }, outfile: path.join(directory, 'models.cjs'), bundle: true, format: 'cjs', platform: 'node', define: { 'import.meta.env': '{}' }, nodePaths: [path.resolve('apps/mobile/node_modules')] });
@@ -45,7 +46,7 @@ function driver(name, props, overrides = {}, code = workspaceSource) {
     useState(value) { const i = cursor++; slots[i] ??= { value: typeof value === 'function' ? value() : value }; return [slots[i].value, next => { const value = typeof next === 'function' ? next(slots[i].value) : next; dirty ||= value !== slots[i].value; slots[i].value = value; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(setup, deps) { const i = cursor++, old = slots[i]; if (!old || deps.some((value, j) => value !== old.deps[j])) effects.push(() => { old?.cleanup?.(); slots[i] = { deps, cleanup: setup() }; }); },
-    window: windowPort, document: { hidden: false }, crypto: globalThis.crypto,
+    window: windowPort, document: Object.assign(new EventTarget(), { hidden: false }), crypto: globalThis.crypto,
     useDeviceRevoked: () => false, deviceRevokedMessage: '已撤销', productBeforeNavigate: 'before-navigate',
     registerVoiceAgentDrafts: () => () => {}, loadWorkspaceCache: () => ({ threads: [] }), loadReadingPositions: () => ({}), saveReadingPositions: () => {},
     setAttentionViewing() {}, agentAttentionKey: () => '', maxMessagesPerThread: 200, buildUrl: (_endpoint, route) => route,
@@ -78,6 +79,37 @@ test('Claude CLI is a peer Agent; disabled entry has its own status and does not
   rows[1].props.onOpen(); assert.deepEqual(selected, ['claude-cli']);
   assert.ok(!reads.some(route => route.includes('/claude-cli/sessions')));
   assert.equal(f.find('HomeAttention').props.agents.length, 2);
+});
+
+test('Agent list silently refreshes only when visible and idle, and clears activity on failed reads', async t => {
+  const timers = new Set(), document = Object.assign(new EventTarget(), { hidden: false });
+  const recent = { ...session, updatedAt: new Date().toISOString(), state: 'running', preview: 'pnpm test' };
+  let reads = 0, pending;
+  const f = driver('AgentWorkspace', { navigation: model.agentList('claude-cli'), endpoint: '', token: 'synthetic', scope: 'synthetic', handoffTarget: null }, {
+    setInterval(fn, delay) { assert.equal(delay, model.sessionListRefreshMs); timers.add(fn); return fn; },
+    clearInterval(fn) { timers.delete(fn); }, document,
+    apiGet: async route => {
+      if (route === '/api/agents') return { agents: [agent] };
+      if (++reads === 1) return { sessions: [recent], cursor: null };
+      return new Promise((resolve, reject) => { pending = { resolve, reject }; });
+    },
+  });
+  t.after(() => f.stop()); await f.settle();
+  const tick = () => { for (const timer of [...timers]) timer(); };
+  const group = () => f.find('ProjectGroups').props.groups.flatMap(entry => entry.items);
+  assert.deepEqual(group(), [recent]);
+  document.hidden = true; tick(); assert.equal(reads, 1);
+  document.hidden = false; document.dispatchEvent(new Event('visibilitychange')); tick(); assert.equal(reads, 2);
+  pending.resolve({ sessions: [{ ...recent, id: 'another', state: 'waiting' }], cursor: null }); await f.settle();
+  assert.equal(group().find(item => item.id === recent.id).state, undefined);
+  assert.equal(group().find(item => item.id === recent.id).preview, undefined);
+  const search = f.find('input'); search.props.onChange({ target: { value: '天气' } }); await f.settle();
+  tick(); assert.equal(reads, 2); assert.equal(f.find('input').props.value, '天气');
+  search.props.onChange({ target: { value: '' } }); await f.settle();
+  tick(); assert.equal(reads, 3);
+  pending.reject(new Error('offline')); await f.settle();
+  assert.equal(group().length, 2);
+  assert.ok(group().every(item => !('state' in item) && !('preview' in item)));
 });
 
 test('Claude CLI list uses the shared header, project groups and navigation, and marks desktop registration', async t => {

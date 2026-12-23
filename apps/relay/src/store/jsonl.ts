@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 // A single record may exceed the normal page budget; expansion remains bounded.
 export const maxJsonlRecordBytes = 8 * 1024 * 1024;
 
-export async function readJsonlWindow(file: string, options: { cursor?: number; before?: number; maxBytes: number; generation?: string }) {
+export async function readJsonlWindow(file: string, options: { cursor?: number; before?: number; maxBytes: number; generation?: string; strictTailBudget?: boolean }) {
   const handle = await fs.open(file, "r");
   try {
     const stat = await handle.stat();
@@ -32,7 +32,7 @@ export async function readJsonlWindow(file: string, options: { cursor?: number; 
       // Include an entire first record even if it crosses the preferred window.
       let length = Math.min(end, Math.max(1, options.maxBytes), maxJsonlRecordBytes);
       buffer = await read(end - length, length);
-      while (end - length > 0 && (buffer.indexOf(10) < 0 || buffer.indexOf(10) === buffer.lastIndexOf(10))) {
+      while (!options.strictTailBudget && end - length > 0 && (buffer.indexOf(10) < 0 || buffer.indexOf(10) === buffer.lastIndexOf(10))) {
         if (length >= maxJsonlRecordBytes) throw recordTooLarge();
         length = Math.min(end, length * 2, maxJsonlRecordBytes);
         buffer = await read(end - length, length);
