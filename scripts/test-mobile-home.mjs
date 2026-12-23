@@ -43,23 +43,26 @@ const code = ts.transpileModule(ast.statements.filter(node => !ts.isImportDeclar
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'h', jsxFragmentFactory: 'Fragment' } }).outputText;
 const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
 const text = node => Array.isArray(node) ? node.map(text).join('') : node && typeof node === 'object' ? text(node.props?.children) : typeof node === 'string' || typeof node === 'number' ? String(node) : '';
-function page(t, { get, post = async () => ({ ok: true }) }) {
+function page(t, { get, getSessions = async () => { throw Object.assign(new Error('missing'), { status: 404 }); }, post = async () => ({ ok: true }) }) {
   const slots = [], effects = [], opened = [], timers = new Set(); let cursor = 0, dirty = true, tree;
   const deps = { ...m, Fragment: 'Fragment', h: (type, props, ...children) => ({ type, props: { ...props, children } }),
     ...Object.fromEntries(['Check', 'CircleAlert', 'SystemNotice', 'AgentIcon'].map(name => [name, name])),
     useState(value) { const i = cursor++; slots[i] ??= { value }; return [slots[i].value, next => { const value = typeof next === 'function' ? next(slots[i].value) : next; dirty ||= value !== slots[i].value; slots[i].value = value; }]; },
     useRef(value) { return slots[cursor++] ??= { current: value }; },
     useEffect(setup, values) { const i = cursor++, old = slots[i]; if (!old || values.some((value, j) => value !== old.values[j])) effects.push(() => { old?.cleanup?.(); slots[i] = { values, cleanup: setup() }; }); },
-    window: { setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); } }, document: Object.assign(new EventTarget(), { hidden: false }),
-    haptic() {}, buildUrl: (_, route) => route, apiGet: get, apiPost: (url, token, body) => post(body),
-    parseAttentionKey: key => { const [, agentId, sessionId] = key.split(':'); return { agentId, sessionId }; },
+    window: { setTimeout(fn, delay) { fn.delay = delay; timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); } }, document: Object.assign(new EventTarget(), { hidden: false }),
+    haptic() {}, buildUrl: (_, route) => route, apiGet: (url, token, signal) => url === '/api/attention/sessions' ? getSessions(url, token, signal) : get(url, token, signal), apiPost: (url, token, body) => post(body),
+    parseAttentionKey: key => { const [source, agentId, sessionId] = key.split(':'); return source === 'agent' ? { agentId, sessionId } : { agentId: 'codex', sessionId: agentId }; },
   };
   const Component = new Function(...Object.keys(deps), `${code}; return HomeAttention;`)(...Object.values(deps));
   const props = { endpoint: '', token: 'synthetic', agents: [{ id: 'claude', label: 'Claude Code' }], refresh: 0, onOpen: (...target) => opened.push(target) };
   const render = () => { let count = 0; do { assert.ok(++count < 25); dirty = false; cursor = 0; tree = Component(props); for (const effect of effects.splice(0)) effect(); } while (dirty); return tree; };
   t.after(() => { for (const slot of slots) slot?.cleanup?.(); });
   const settle = async () => { for (let i = 0; i < 6; i++) { render(); await new Promise(resolve => setImmediate(resolve)); } render(); };
-  return { settle, opened, text: () => text(render()), poll: async () => { for (const fn of [...timers]) fn(); await settle(); },
+  return { settle, opened, timers,
+    refresh: async () => { props.refresh++; await settle(); },
+    visibility: async hidden => { deps.document.hidden = hidden; deps.document.dispatchEvent(new Event('visibilitychange')); await settle(); },
+    all: () => nodes(render()), text: () => text(render()), poll: async () => { for (const fn of [...timers]) fn(); await settle(); },
     button: label => nodes(render()).find(node => node.type === 'button' && text(node) === label), row: () => nodes(render()).find(node => node.props?.className === 'home-row') };
 }
 
@@ -87,6 +90,69 @@ test('offline keeps the last state but blocks decisions; a failed decision never
 test('a gateway without the attention list shows nothing and is not asked again', async t => {
   let reads = 0; const f = page(t, { get: async () => { reads++; throw Object.assign(new Error('missing'), { status: 404 }); } });
   await f.settle(); await f.poll(); assert.equal(f.text(), ''); assert.equal(reads, 1);
+});
+
+const desktopSession = (id, state, minute, extra = {}) => ({ key: `desktop:${id}`, agentId: 'codex', sessionId: id,
+  title: `桌面会话 ${id}`, directory: '/fixture/weather-app', state, updatedAt: `2026-12-22T08:${minute}:00Z`, ...extra });
+
+test('new sessions fill gaps, active attention keeps its own key and requests, and only five recent rows finish', () => {
+  const desktop = [desktopSession('same', 'waiting', '10'), desktopSession('gap', 'running', '09'),
+    desktopSession('recent', 'failed', '08'), ...Array.from({ length: 7 }, (_, i) => desktopSession(`done${i}`, 'idle', `0${i}`))];
+  const old = [{ ...item, key: 'live:same' }, { ...item, key: 'desktop:same', requests: [] },
+    { ...item, key: 'live:gap', running: false, requests: [] }];
+  const groups = m.groupHomeItems(old, desktop);
+  assert.deepEqual(groups.waiting.map(entry => entry.key), ['live:same']);
+  assert.equal(m.directApproval(groups.waiting[0]), approval);
+  assert.deepEqual(groups.running.map(entry => entry.key), ['desktop:gap']);
+  assert.deepEqual(groups.finished.map(entry => entry.key), ['desktop:recent', 'desktop:done6', 'desktop:done5', 'desktop:done4', 'desktop:done3']);
+  assert.deepEqual(m.groupHomeItems(old).running.map(entry => entry.key), ['desktop:same'], 'legacy feed preserves existing behavior');
+});
+
+test('computer waiting opens its session without approval buttons, and idle has no check', async t => {
+  const completed = { ...item, requests: [], running: false, lastTurn: { status: 'completed', endedAt: item.updatedAt, reason: { message: '完成' } } };
+  const waiting = desktopSession('wait', 'waiting', '10', { preview: '写入 cities.json' });
+  const f = page(t, { get: async () => ({ items: [completed] }), getSessions: async () => ({ sessions: [waiting,
+    desktopSession('another', 'waiting', '09'), desktopSession('working', 'running', '08', { preview: 'pnpm test' }),
+    desktopSession('idle', 'idle', '07', { preview: '构建成功' }), desktopSession('fail', 'failed', '06')] }) });
+  await f.settle();
+  assert.match(f.text(), /2 件事等你处理/);
+  assert.match(f.text(), /写入 cities.json/);
+  assert.match(f.text(), /点开会话处理/);
+  assert.match(f.text(), /正在跑[^]*pnpm test/);
+  assert.equal(f.button('允许一次'), undefined); assert.equal(f.button('拒绝'), undefined);
+  f.row().props.onClick(); assert.deepEqual(f.opened, [['codex', 'wait']]);
+  const rows = f.all().filter(node => node.props.className === 'home-row');
+  assert.match(text(rows[3]), /codex · 构建成功/);
+  assert.equal(nodes(rows[3]).some(node => ['Check', 'CircleAlert'].includes(node.type)), false);
+  assert.ok(nodes(rows[4]).some(node => node.type === 'CircleAlert'));
+  assert.ok(nodes(rows[5]).some(node => node.type === 'Check'));
+  assert.equal(nodes(rows[3]).find(node => node.type === 'time').props.dateTime, '2026-12-22T08:07:00Z');
+});
+
+test('old gateway gets one optional read and keeps approvals across polls, visibility and pull', async t => {
+  let reads = 0;
+  const f = page(t, { get: async () => ({ items: [item] }), getSessions: async () => { reads++; throw Object.assign(new Error('old'), { status: 404 }); } });
+  await f.settle(); await f.poll(); await f.refresh(); await f.visibility(true); await f.visibility(false);
+  assert.equal(reads, 1);
+  assert.match(f.text(), /1 件事等你处理/);
+  assert.ok(f.button('允许一次'));
+  assert.doesNotMatch(f.text(), /连不上电脑/);
+});
+
+test('optional feed polls every 10 seconds in foreground, refreshes on pull, and retains results on errors', async t => {
+  let reads = 0;
+  const f = page(t, { get: async () => ({ items: [] }), getSessions: async () => {
+    if (++reads === 1) return { sessions: [desktopSession('working', 'running', '08')] };
+    throw Object.assign(new Error('unavailable'), { status: 503 });
+  } });
+  await f.settle();
+  assert.deepEqual([...f.timers].map(fn => fn.delay).sort(), [10_000, 4_000]);
+  await f.refresh(); assert.equal(reads, 2);
+  await f.visibility(true); await f.poll(); assert.equal(reads, 2);
+  await f.visibility(false); assert.equal(reads, 3);
+  await f.poll(); assert.equal(reads, 4);
+  assert.match(f.text(), /桌面会话 working/);
+  assert.doesNotMatch(f.text(), /连不上电脑/);
 });
 
 test('code colouring never changes the text, and leaves unknown or huge blocks plain', () => {

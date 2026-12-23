@@ -2745,3 +2745,4 @@ button.workspace-switch:active, button.workspace-switch:focus-visible { backgrou
 .session-row-preview[data-state="waiting"] { color: var(--attention); }
 .session-row-preview[data-state="failed"] { color: var(--danger); }
 .thread-row.active .session-row-title { color: var(--accent); }
+.home-row-time { flex: none; color: var(--muted); font-size: var(--font-size-12); }
