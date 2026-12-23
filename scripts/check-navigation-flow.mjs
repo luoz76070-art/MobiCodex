@@ -1,4 +1,4 @@
-// Run outside the sandbox: node scripts/check-navigation-flow.mjs
+// Run outside the sandbox: node scripts/check-navigation-flow.mjs (also part of `pnpm test:browser`)
 // Drives the built app's real React UI. No Relay, native bridge or real sessions.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';

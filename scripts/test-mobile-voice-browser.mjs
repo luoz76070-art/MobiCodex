@@ -1,8 +1,9 @@
-// Synthetic loopback origin only. Open the printed URL to exercise real React lifecycle,
+// Synthetic loopback origin only. A headless browser exercises real React lifecycle,
 // WebCrypto and localStorage across a browser reload; never connects to a real Relay.
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
+import { openReportingPage } from './helpers/synthetic-app.mjs';
 
 const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
 import React, { useEffect, useState } from 'react';
@@ -58,7 +59,7 @@ const server = createServer(async (req, res) => {
   res.end('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>V1 语音恢复验收</title><div id="root"></div><script src="/app.js"></script></html>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-console.log(`VOICE_BROWSER_TEST=http://127.0.0.1:${server.address().port}`);
-const deadline = setTimeout(() => finish({ ok: false, error: 'Browser timed out' }), 180000);
-try { const result = await done; console.log(JSON.stringify(result)); assert.equal(result.ok, true); assert.equal(result.voicePosts, 0); assert.ok(result.queries >= 2); }
-finally { clearTimeout(deadline); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+let browser;
+const deadline = setTimeout(() => finish({ ok: false, error: 'Browser timed out' }), 60000);
+try { browser = await openReportingPage(`http://127.0.0.1:${server.address().port}`); const result = await done; console.log(JSON.stringify(result)); assert.equal(result.ok, true); assert.equal(result.voicePosts, 0); assert.ok(result.queries >= 2); }
+finally { clearTimeout(deadline); await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

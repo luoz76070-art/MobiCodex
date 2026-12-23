@@ -1,11 +1,11 @@
-// Open the printed loopback URL in a browser. Tests use a fresh, synthetic origin;
+// Runs in a headless browser with a fresh, synthetic origin;
 // no real profiles, messages, model requests or desktop control are involved.
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { build } from 'esbuild';
+import { openReportingPage } from './helpers/synthetic-app.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bundle = await build({ entryPoints: [path.join(root, 'apps/mobile/src/features/chat/runtime.ts')], bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'CacheProbe', define: { 'import.meta.env': '{}' } });
@@ -71,12 +71,10 @@ const server = createServer(async (req, res) => {
   res.end(`<!doctype html><html><meta charset="utf-8"><title>缓存容量回归</title><body><h1>隔离的浏览器缓存测试</h1><pre id="result">运行中</pre><script src="/cache.js"></script><script>let result;try{result=(${probe.toString()})();}catch(error){result={ok:false,error:error.message};}document.getElementById('result').textContent=JSON.stringify(result,null,2);fetch('/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(result)});</script></body></html>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-console.log(`CACHE_BROWSER_TEST=http://127.0.0.1:${server.address().port}`);
-const timeout = setTimeout(() => resolveResult({ ok: false, error: 'No browser result within 120s' }), 120000);
+let browser;
+const timeout = setTimeout(() => resolveResult({ ok: false, error: 'No browser result within 60s' }), 60000);
 try {
+  browser = await openReportingPage(`http://127.0.0.1:${server.address().port}`);
   const result = await finished;
-  const out = path.join(root, 'output/audit/2026-10-29/reliability');
-  await fs.mkdir(out, { recursive: true });
-  await fs.writeFile(path.join(out, 'browser-cache.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result)); assert.equal(result.ok, true, result.error);
-} finally { clearTimeout(timeout); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+} finally { clearTimeout(timeout); await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }

@@ -85,6 +85,11 @@ jobs:
           set -o pipefail
           pnpm test:mobile 2>&1 | tee ci-artifacts/quality/test-mobile.log
 
+      - name: Run the browser checks in headless Chrome
+        run: |
+          set -o pipefail
+          pnpm test:browser 2>&1 | tee ci-artifacts/quality/test-browser.log
+
       - name: Run CC Desk control regression
         run: |
           set -o pipefail
