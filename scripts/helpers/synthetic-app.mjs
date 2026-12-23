@@ -231,6 +231,12 @@ export async function launchSyntheticBrowser() {
   return chromium.launch({ channel: 'chrome', headless: true });
 }
 
+/** Opens a page that reports its own result, in a fresh profile. The caller closes the returned browser. */
+export async function openReportingPage(url) {
+  const browser = await launchSyntheticBrowser();
+  try { await (await browser.newPage()).goto(url); return browser; } catch (error) { await browser.close(); throw error; }
+}
+
 // Runs before the real app. A fresh context supplies clean storage; reloads must
 // keep the app's own navigation and draft records, rather than reseed them.
 export function seedSyntheticStorage({ origin, theme, initial, threads, threadId, now, credential }) {
