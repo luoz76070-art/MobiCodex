@@ -14,7 +14,7 @@ export function previewText(text: string): string | undefined {
     .replace(/(^|[^\w])([*_])(\S(?:.*?\S)?)\2(?!\w)/g, "$1$3")
     .replace(/\s+/g, " ").trim();
   if (!plain) return undefined;
-  const safe = redact(plain).replace(/(^|[\s="'(])(?:~?\/(?!\/)|[a-z]:[\\/])[^\s"'<>|;,)]*/gi, "$1<路径>");
+  const safe = redact(plain).replace(/(^|[\s="'(])(?:~?[\\/](?![\\/])|[a-z]:[\\/])[^\s"'<>|;,)]*/gi, "$1<路径>");
   const characters = Array.from(safe);
   return characters.length > 80 ? `${characters.slice(0, 79).join("")}…` : characters.join("");
 }

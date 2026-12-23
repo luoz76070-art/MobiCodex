@@ -62,8 +62,11 @@ test('Codex HTTP recent/all lists filter before paging and report an exact final
   });
   t.after(() => app.close());
   const get = url => app.inject({ url, headers: { authorization: 'Bearer synthetic-range-admin' } });
+  await fs.appendFile(f.files[0], event('agent_message', { message: 'Synthetic desktop response' }) + event('task_complete'));
   const recent = (await get('/api/threads?limit=1')).json();
   assert.deepEqual(recent.threads.map(row => row.id), [f.rows[0].id]);
+  assert.equal(recent.threads[0].state, 'idle');
+  assert.equal(recent.threads[0].preview, 'Synthetic desktop response');
   assert.equal(recent.hasMore, false);
   assert.equal(recent.nextOffset, 1);
   const all = (await get('/api/threads?range=all&limit=1')).json();

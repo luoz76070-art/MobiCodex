@@ -109,6 +109,8 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
     connection.close();
     // A service that shows each computer only its own sessions shows none to a reader that cannot say which it is.
     if (!connection.device && !sessions.length) throw agentError("CCDESK_CONTROL_UNAVAILABLE", 409);
+    if (!this.stopped) this.state = { ...this.state, state: "connected", loadedSessions: { count: sessions.length, hasMore: false },
+      checkedAt: new Date().toISOString(), errorCode: null };
     const needle = search.trim().toLowerCase();
     return {
       sessions: sessions

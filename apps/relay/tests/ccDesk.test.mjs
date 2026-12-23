@@ -629,6 +629,7 @@ test('CC Desk lists waiting, running, idle and legacy rows, using only an open o
   t.after(async () => { await instance.stop(); await fake.close(); });
   const list = async () => new Map((await instance.listSessions()).sessions.map(row => [row.id, row]));
   let rows = await list();
+  assert.equal(instance.snapshot().state, 'connected');
   assert.deepEqual([waiting, running, idle, legacy].map(id => rows.get(id).state), ['waiting', 'running', 'idle', undefined]);
   assert.ok(!Object.hasOwn(rows.get(legacy), 'state'));
   fake.record(idle, run.id, { type: 'text.delta', messageId: randomUUID(), text: 'Synthetic answer' });

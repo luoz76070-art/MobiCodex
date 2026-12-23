@@ -129,6 +129,8 @@ test('stream partials merge into complete messages, hide reasoning/subagents/too
   f.result(); await until(() => f.current().status === 'idle');
   assert.equal(f.current().messages.filter(message => message.role === 'assistant').length, 1);
   assert.equal(f.current().messages.at(-1).text, 'Visible final\n工具调用：Read');
+  const [listed] = (await f.adapter.listSessions()).sessions;
+  assert.equal(listed.state, 'idle'); assert.equal(listed.preview, 'Visible final');
   assert.doesNotMatch(JSON.stringify(f.snapshots), /PRIVATE/); assert.equal(f.current().activityEvidence, null);
 });
 
