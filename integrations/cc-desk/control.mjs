@@ -29,18 +29,19 @@ const MAX_LINE = 256 * 1024;
 const MAX_CLIENTS = 8;
 const REMEMBERED = 256;
 
-// Scheduled tasks. For one with a session of its own the window makes the session, shows it and so reads its state
-// (`session.status`), and sends the task's message. For the ten seconds or so of such a read, of any session, the
-// service refuses messages (`native_busy`); the client then reports the task as not sent and does not try again.
-// So the window's read of a session made for a task waits until the message is in, and a task's message refused for
-// a reason that passes is sent again, for the ten minutes the client itself allows a late task. The service answers
-// a requestId only once per connection, so each attempt has a new one; the window hears of the outcome alone.
+// Scheduled tasks. The service takes no message to an idle session while as many runs are going as its memory allows
+// (`capacity`; three on a small one), nor for the ten seconds or so in which it reads the state of any session
+// (`native_busy`), which the window has it do for a session it just made. The client then reports the task as not
+// sent, leaves an empty session behind and does not try again. So a task's message refused for a reason that passes
+// is sent again for two hours, and the window's read of a session made for a task waits until the message is in.
+// The service answers a requestId only once per connection, so each attempt has a new one; the window hears of the
+// outcome alone.
 const TASK = Object.freeze({
   text: "[定时任务「", // how the client begins a task's message
   ownTitle: "新会话", // the title of a session the user makes; a task's session has the task's name
   passing: new Set(["native_busy", "capacity", "run_finishing", "session_busy", "input_busy", "execution_offline", "service_upgrading"]),
 });
-const PACE = Object.freeze({ again: 1000, slowest: 5000, patience: 10 * 60_000, idle: 5000, settle: 1500 });
+const PACE = Object.freeze({ again: 1000, slowest: 15_000, patience: 2 * 60 * 60_000, idle: 5000, settle: 1500 });
 
 // One socket per client profile (CC Desk runs one process per connection, each with a profile of its own).
 // Socket paths are limited to about 100 bytes on macOS, so the name is a short hash of the profile directory;
@@ -105,7 +106,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
           const requestId = randomUUID();
           taskMessages.set(requestId, task);
           send(JSON.stringify({ ...task.message, requestId }));
-        }, Math.min(pace.slowest, pace.again + task.tries * 250));
+        }, Math.min(pace.slowest, pace.again + task.tries * 500));
         kept = message;
         return null;
       }
