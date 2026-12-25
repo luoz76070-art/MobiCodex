@@ -35,7 +35,7 @@ const REMEMBERED = 256;
 // sent, leaves an empty session behind and does not try again. So a task's message refused for a reason that passes
 // is sent again for two hours, and the window's read of a session made for a task waits until the message is in.
 // The service answers a requestId only once per connection, so each attempt has a new one; the window hears of the
-// outcome alone.
+// outcome alone. One still refused when the connection ends goes on over the next.
 const TASK = Object.freeze({
   text: "[定时任务「", // how the client begins a task's message
   ownTitle: "新会话", // the title of a session the user makes; a task's session has the task's name
@@ -59,7 +59,7 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 const guard = (fn, fallback) => (value) => { try { return fn(value); } catch { return fallback; } };
 
 // What one connection of the window needs: relaying, and keeping the window's frames as they would have been.
-export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {}, openings = null, toWindow = () => {}, pace = PACE }) {
+export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {}, openings = null, toWindow = () => {}, carried = [], pace = PACE }) {
   // An opening line is a courtesy: whatever goes wrong with it, the message leaves as it was written.
   const withOpening = (message) => {
     try {
@@ -76,6 +76,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
   const taskCreates = new Set();
   const taskSessions = new Map(); // sessionId → { reads: the window's held frames, timer }
   const taskMessages = new Map(); // requestId of the latest attempt → { message, original, tries, until }
+  const taskWaiting = new Set(); // refused, to be sent again
   const taskTimers = new Set();
   let kept = null; // the frame from the service being handled, when the window is not to see it
   const later = (fn, ms) => {
@@ -91,6 +92,15 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
     clearTimeout(session.timer);
     for (const read of session.reads) send(JSON.stringify(read));
   };
+  const tryAgain = (task, ms) => {
+    taskWaiting.add(task);
+    later(() => {
+      taskWaiting.delete(task);
+      const requestId = randomUUID();
+      taskMessages.set(requestId, task);
+      send(JSON.stringify({ ...task.message, requestId }));
+    }, ms);
+  };
   // The service's answer to a task's message. Returns it as the window should have it, or null while trying on.
   function taskAnswered(message) {
     const task = taskMessages.get(message.requestId);
@@ -102,11 +112,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       if (!task.tries || !again) log(`MobiCodex control: scheduled task refused (${message.code})${again ? "; trying again" : ""}.`);
       if (again) {
         task.tries += 1;
-        later(() => {
-          const requestId = randomUUID();
-          taskMessages.set(requestId, task);
-          send(JSON.stringify({ ...task.message, requestId }));
-        }, Math.min(pace.slowest, pace.again + task.tries * 500));
+        tryAgain(task, Math.min(pace.slowest, pace.again + task.tries * 500));
         kept = message;
         return null;
       }
@@ -115,7 +121,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
     if (message.requestId === task.original) return message;
     kept = message;
     const answer = { ...message, requestId: task.original };
-    toWindow(JSON.stringify(answer));
+    if (!task.carried) toWindow(JSON.stringify(answer)); // the window that asked is gone after a reconnection
     return answer;
   }
   // The sessions the service sends this connection live events for, as the window asked for them...
@@ -144,6 +150,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       if (control.writable === value) return;
       control.writable = value;
       onState();
+      if (value) for (const task of carried.splice(0)) if (Date.now() < task.until) tryAgain({ ...task, carried: true }, pace.idle);
     },
     relay(command) {
       return new Promise((resolve, reject) => {
@@ -271,6 +278,8 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       }
       pending.clear();
       for (const timer of taskTimers) clearTimeout(timer);
+      carried.push(...taskWaiting);
+      taskWaiting.clear();
       taskMessages.clear();
       taskSessions.clear();
     },
@@ -278,7 +287,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
   return control;
 }
 
-const hub = { server: null, starting: null, path: null, info: null, openings: null, clients: new Set(), current: null, log: () => {} };
+const hub = { server: null, starting: null, path: null, info: null, openings: null, carried: [], clients: new Set(), current: null, log: () => {} };
 
 function stateOf(control) {
   if (!control || control.closed) return { connected: false, writable: false, controlVersion: CONTROL_VERSION };
@@ -427,6 +436,7 @@ export function attachControl({ send, toWindow, isOpen, signal, log = () => {}, 
     const control = createConnectionControl({
       send,
       toWindow,
+      carried: hub.carried,
       isOpen,
       log,
       timeoutMs,

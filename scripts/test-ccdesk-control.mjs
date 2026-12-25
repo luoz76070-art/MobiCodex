@@ -134,7 +134,8 @@ test("control: a scheduled task goes before the read of its session, and again w
   const shown = [];
   const logs = [];
   const pace = { again: 5, slowest: 10, patience: 400, idle: 60, settle: 20 };
-  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), log: (line) => logs.push(line), pace });
+  const carried = [];
+  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), log: (line) => logs.push(line), carried, pace });
   // As the bridge does: what the hooks let through goes on.
   const window = (message) => { if (control.fromWindow(message) !== false) sent.push(message); };
   const service = (message) => { control.observe(message); if (!control.consume(message)) shown.push(message); };
@@ -195,13 +196,25 @@ test("control: a scheduled task goes before the read of its session, and again w
   await pause(90);
   assert.equal(sent.at(-1).type, "session.status");
 
+  // The connection ends while one is waiting: nothing more on this one, and on with it over the next.
   const closing = randomUUID();
-  window({ type: "message.send", requestId: closing, sessionId: task, text: "[定时任务「每周审核」]" });
+  window({ type: "message.send", requestId: closing, sessionId: task, text: "[定时任务「每周审核」] 断线" });
   refused(closing);
-  const count = sent.length;
+  const [count, seen] = [sent.length, shown.length];
   control.close();
   await pause(30);
   assert.equal(sent.length, count, "nothing is sent on a closed connection");
+  const next = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), carried, pace });
+  await pause(80);
+  assert.equal(next.sent.length, 0, "not before the new connection can run commands");
+  next.control.observe({ type: "tunnel.ready" });
+  await pause(90);
+  assert.deepEqual([next.sent.length, next.sent[0].text, next.sent[0].sessionId], [1, "[定时任务「每周审核」] 断线", task]);
+  const taken = { type: "response", requestId: next.sent[0].requestId, ok: true, sessionId: task };
+  next.control.observe(taken);
+  assert.equal(next.control.consume(taken), true);
+  assert.deepEqual([shown.length, carried.length], [seen, 0], "the new window did not ask for it");
+  next.control.close();
 });
 
 test("control: a scheduled task sent again keeps its opening line", async () => {
