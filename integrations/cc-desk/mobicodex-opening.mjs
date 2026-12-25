@@ -158,8 +158,9 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
             save();
           } else if ((payload?.type === "tool.requested" || payload?.type === "tool.input") && !told.read && typeof payload.input === "string") {
             const file = strings(entryFor(projects.get(sessionId))?.now)[0];
-            if (!file || !file.split("/").slice(-2).every((part) => payload.input.includes(part))) break;
-            told.read = now();
+            if (file?.split("/").slice(-2).every((part) => payload.input.includes(part))) told.read = now();
+            else if (told.tools) break;
+            else told.tools = now(); // seen at work, not seen reading: only of these can it be said that they did not
             save();
           }
           break;

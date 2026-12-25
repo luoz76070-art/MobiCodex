@@ -252,8 +252,9 @@ test("opening: whether the session opened the rules is noted", () => {
   openings.observe({ type: "ready", sessions: [site] });
   sendTo(openings, site);
   const tool = (input) => openings.observe({ type: "session.event", event: { sessionId: site.id, payload: { type: "tool.requested", toolId: "1", name: "Bash", input } } });
+  assert.equal(saved().sessions[site.id].tools, undefined);
   tool("ls /work/site");
-  assert.equal(saved().sessions[site.id].read, undefined);
+  assert.deepEqual([saved().sessions[site.id].tools, saved().sessions[site.id].read], [1_000_000, undefined]);
   tool(`cat ${at("RULES.md")}`);
   assert.equal(saved().sessions[site.id].read, 1_000_000);
   openings.observe({ type: "session.deleted", sessionId: site.id });
