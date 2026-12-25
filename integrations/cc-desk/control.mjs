@@ -10,12 +10,15 @@
 //   and capability readings of any session it hears about as those of the session on screen.
 // - Reading sessions is not done here. The service lets one connection follow one session at a time, so following
 //   another over the window's connection would take the window's away; MobiCodex reads over a connection of its own.
+// - A session's first message, typed here or sent by MobiCodex, can end with a line of this computer's choosing;
+//   see mobicodex-opening.mjs.
 // - Nothing in here may break the bridge: every hook swallows its own errors and leaves the frame as it was.
 import { createServer, connect } from "node:net";
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { createOpenings, OPENING_VERSION } from "./mobicodex-opening.mjs";
 
 export const CONTROL_VERSION = 1;
 export const RELAYED = Object.freeze(["message.send", "approval.reply", "run.cancel", "run.continue", "run.task.stop"]);
@@ -41,7 +44,17 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 const guard = (fn, fallback) => (value) => { try { return fn(value); } catch { return fallback; } };
 
 // What one connection of the window needs: relaying, and keeping the window's frames as they would have been.
-export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {} }) {
+export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {}, openings = null }) {
+  // An opening line is a courtesy: whatever goes wrong with it, the message leaves as it was written.
+  const withOpening = (message) => {
+    try {
+      return openings?.text(message) ?? message.text;
+    } catch (error) {
+      log(`MobiCodex opening: left out (${error?.code ?? error?.message ?? error}).`);
+      return message.text;
+    }
+  };
+  const quietly = (hook, message) => { try { openings?.[hook](message); } catch {} };
   const pending = new Map();
   const relayedIds = new Set();
   const windowCreates = new Set();
@@ -87,7 +100,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
         if ((command.type === "message.send" || command.type === "run.continue") && !windowSubscriptions.has(command.sessionId))
           phoneOnly.add(command.sessionId);
         try {
-          send(JSON.stringify(command));
+          send(JSON.stringify(command.type === "message.send" ? { ...command, text: withOpening(command) } : command));
         } catch (error) {
           clearTimeout(timer);
           pending.delete(command.requestId);
@@ -98,8 +111,11 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
     },
     // A frame from the window on its way to the service. Mirrors how the service keeps the connection's
     // subscriptions: following a session replaces all others, sending to one adds it.
+    // The bridge sends on the very object it hands over here, so a text changed here is the text that leaves.
     fromWindow: guard((message) => {
       if (!message || typeof message !== "object") return;
+      quietly("fromWindow", message);
+      if (message.type === "message.send") message.text = withOpening(message);
       if (message.type === "auth" && typeof message.deviceName === "string") {
         control.deviceName = message.deviceName;
         onState();
@@ -119,6 +135,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
     }),
     // Every frame from the service, before the bridge routes it.
     observe: guard((message) => {
+      quietly("observe", message);
       switch (message?.type) {
         case "ready":
           control.connectionId = message.connectionId ?? null;
@@ -168,6 +185,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       if (control.closed) return;
       control.closed = true;
       control.writable = false;
+      quietly("close");
       for (const waiting of pending.values()) {
         clearTimeout(waiting.timer);
         waiting.reject(failure("connection_closed", "CC Desk's connection closed; resend with the same requestId."));
@@ -178,7 +196,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
   return control;
 }
 
-const hub = { server: null, starting: null, path: null, info: null, clients: new Set(), current: null, log: () => {} };
+const hub = { server: null, starting: null, path: null, info: null, openings: null, clients: new Set(), current: null, log: () => {} };
 
 function stateOf(control) {
   if (!control || control.closed) return { connected: false, writable: false, controlVersion: CONTROL_VERSION };
@@ -206,7 +224,7 @@ function writeInfo() {
   if (!hub.path || !hub.info) return;
   const file = hub.path.replace(/\.sock$/, ".json");
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ ...hub.info, controlVersion: CONTROL_VERSION, pid: process.pid, socket: hub.path })}\n`, { mode: 0o600 });
+  writeFileSync(temporary, `${JSON.stringify({ ...hub.info, controlVersion: CONTROL_VERSION, openingVersion: OPENING_VERSION, pid: process.pid, socket: hub.path })}\n`, { mode: 0o600 });
   renameSync(temporary, file);
 }
 
@@ -318,11 +336,18 @@ export function attachControl({ send, isOpen, signal, log = () => {}, profile, s
     if (env.MOBICODEX_CCDESK_CONTROL === "0") return inert;
     hub.log = log;
     hub.info = { profile: profile ?? null, service: service ?? null };
+    // Kept over reconnections, so that a message sent again after one is the same message.
+    hub.openings ??= createOpenings({
+      config: join(controlDirectory(env), "openings.json"),
+      state: socketPathFor(profile, env).replace(/\.sock$/, "") + ".openings.json",
+      log: (line) => hub.log(line),
+    });
     const control = createConnectionControl({
       send,
       isOpen,
       log,
       timeoutMs,
+      openings: hub.openings,
       onState: () => {
         if (hub.current === control) announce();
       },

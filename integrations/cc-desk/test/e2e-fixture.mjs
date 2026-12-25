@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -76,6 +76,8 @@ try {
   const fingerprint = readFileSync(join(fixture, "tls.fingerprint"), "utf8").trim();
   const service = `wss://127.0.0.1:${TLS_PORT}/ws`;
   process.env.MOBICODEX_CCDESK_DIR = join(scratch, "control");
+  mkdirSync(process.env.MOBICODEX_CCDESK_DIR, { mode: 0o700 });
+  writeFileSync(join(process.env.MOBICODEX_CCDESK_DIR, "openings.json"), JSON.stringify({ openings: [{ id: "site", paths: ["/tmp/opening-typed", "/tmp/opening-phone"], line: "先读规则。" }] }));
   const { openProxyBridge } = await import(pathToFileURL(join(args.bridge, "proxy-bridge.mjs")).href);
   const logs = debug.logs;
   const bridge = await openProxyBridge({ url: service, fingerprint }, {
@@ -230,6 +232,43 @@ try {
   await win.wait((m) => eventIn(B, "message.user")(m) && m.event.payload.text === "窗口开着时手机发的", "window live event");
   check("with the session open in the window, the phone's message shows there live", () => assert.equal(shown.response.ok, true));
   await win.wait(finished(B), "last run finished");
+
+  // Opening lines: the first message of a session, whoever writes it, and the same message sent again.
+  const D = await create(win, "opening-typed");
+  const E = await create(win, "opening-phone");
+  const texts = (client, sessionId) => client.seen.filter(eventIn(sessionId, "message.user")).map((m) => m.event.payload.text);
+  win.send({ type: "session.subscribe", requestId: randomUUID(), sessionId: D, afterSequence: 0 });
+  await win.wait((m) => m.type === "session.snapshot" && m.session.id === D, "window snapshot D");
+  const typedId = randomUUID();
+  const say = async (requestId, text) => {
+    const before = win.seen.length;
+    win.send({ type: "message.send", requestId, sessionId: D, text, scenario: "chat" });
+    for (let i = 0; i < 160; i++) {
+      const reply = win.seen.slice(before).find((m) => m.type === "response" && m.requestId === requestId);
+      if (reply) return reply;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error("no reply");
+  };
+  const typedOnce = await say(typedId, "第一句");
+  const typedAgain = await say(typedId, "第一句");
+  await win.wait(finished(D), "opening run finished");
+  const typedNext = await say(randomUUID(), "第二句");
+  await win.wait((m) => eventIn(D, "message.user")(m) && m.event.payload.text === "第二句", "second message");
+  check("a typed first message ends with the project's line, once, and may be sent again", () => {
+    assert.deepEqual([typedOnce.ok, typedAgain.ok, typedNext.ok], [true, true, true]);
+    assert.deepEqual(texts(win, D), ["第一句\n\n先读规则。", "第二句"]);
+  });
+  reader.send({ type: "session.subscribe", requestId: randomUUID(), sessionId: E, afterSequence: 0 });
+  await reader.wait((m) => m.type === "session.snapshot" && m.session.id === E, "reader snapshot E");
+  const phoneFirst = await relay({ type: "message.send", sessionId: E, text: "手机第一句", scenario: "chat" });
+  await reader.wait(finished(E), "phone's first run finished");
+  const phoneNext = await relay({ type: "message.send", sessionId: E, text: "手机第二句", scenario: "chat" });
+  await reader.wait((m) => eventIn(E, "message.user")(m) && m.event.payload.text === "手机第二句", "phone's second message");
+  check("so does the phone's", () => {
+    assert.deepEqual([phoneFirst.response.ok, phoneNext.response.ok], [true, true]);
+    assert.deepEqual(texts(reader, E), ["手机第一句\n\n先读规则。", "手机第二句"]);
+  });
 
   windowSocket.close();
   const closedState = await nextLine((m) => m.event === "state" && m.state.connected === false, "closed state");

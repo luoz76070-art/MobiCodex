@@ -2,13 +2,14 @@
 // control hook. The end-to-end checks against a CC Desk service are in integrations/cc-desk/test (local only).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { encodeAsar, packedFiles, readAsar, readEntry, withChanges } from "../integrations/cc-desk/asar.mjs";
 import { attachControl, createConnectionControl, RELAYED, socketPathFor } from "../integrations/cc-desk/control.mjs";
+import { createOpenings } from "../integrations/cc-desk/mobicodex-opening.mjs";
 import { HOOKS, IMPORT_LINE, patchBridge } from "../integrations/cc-desk/patch.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "mc-ccdesk-"));
@@ -136,6 +137,149 @@ test("control: hooks never throw into the bridge", () => {
   assert.doesNotThrow(() => control.fromWindow("not an object"));
 });
 
+// A computer with rules for everything and notes for one project.
+function openingSetup(name) {
+  const directory = join(scratch, name);
+  mkdirSync(directory, { recursive: true });
+  const at = (file) => join(directory, file);
+  writeFileSync(at("RULES.md"), "rules 1");
+  writeFileSync(at("site.md"), "site 1");
+  const write = (openings) => writeFileSync(at("openings.json"), JSON.stringify({ openings }));
+  write([
+    { id: "other", paths: ["/"], line: "Read the rules.", now: [at("RULES.md")] },
+    { id: "site", paths: ["/work/site"], line: "Read the rules and site.", again: "Site changed; read again.", now: [at("RULES.md")], later: [at("site.md")] },
+    { id: "quiet", paths: ["/work/site/jobs"], line: null },
+  ]);
+  let clock = 1_000_000;
+  const open = () => createOpenings({ config: at("openings.json"), state: at("state.json"), now: () => clock });
+  return { at, write, open, pass: (ms) => { clock += ms; }, saved: () => JSON.parse(readFileSync(at("state.json"), "utf8")) };
+}
+const session = (projectPath) => ({ id: randomUUID(), projectPath });
+function sendTo(openings, { id }, text = "hello", { ok = true, requestId = randomUUID() } = {}) {
+  const left = openings.text({ type: "message.send", requestId, sessionId: id, text });
+  if (ok !== null) openings.observe({ type: "response", requestId, ok, sessionId: id });
+  return left;
+}
+
+test("opening: the first message of a session ends with its project's line, later ones do not", () => {
+  const { open, saved } = openingSetup("first");
+  const openings = open();
+  const [site, inside, sibling, quiet, home] = ["/work/site", "/work/site/app", "/work/site-old", "/work/site/jobs/1", "/home"].map(session);
+  openings.observe({ type: "ready", sessions: [site, inside, sibling, quiet] });
+  openings.observe({ type: "session.updated", session: home });
+  assert.equal(sendTo(openings, site, "hello  "), "hello\n\nRead the rules and site.");
+  assert.equal(sendTo(openings, site), "hello");
+  assert.equal(sendTo(openings, inside), "hello\n\nRead the rules and site.");
+  assert.equal(sendTo(openings, sibling), "hello\n\nRead the rules.", "a name that only begins alike is another directory");
+  assert.equal(sendTo(openings, home), "hello\n\nRead the rules.");
+  assert.equal(sendTo(openings, quiet), "hello");
+  const restarted = open();
+  assert.equal(sendTo(restarted, session("/work/site")), "hello", "nothing for a session it knows nothing of");
+  restarted.observe({ type: "ready", sessions: [site] });
+  assert.equal(sendTo(restarted, site), "hello", "remembered over a restart");
+  assert.ok(!JSON.stringify(saved()).includes("hello"), "what the user writes is not kept");
+});
+
+test("opening: a session created here is known by the directory it was created in", () => {
+  const openings = openingSetup("created").open();
+  const requestId = randomUUID();
+  const id = randomUUID();
+  openings.fromWindow({ type: "session.create", requestId, title: "new", projectPath: "/work/site" });
+  openings.observe({ type: "response", requestId, ok: true, sessionId: id });
+  assert.match(sendTo(openings, { id }), /site\.$/);
+});
+
+test("opening: told again when the rules change, when the project moved on for a while, and after a compaction", () => {
+  const { at, open, pass } = openingSetup("again");
+  const openings = open();
+  const site = session("/work/site");
+  openings.observe({ type: "ready", sessions: [site] });
+  sendTo(openings, site);
+  writeFileSync(at("RULES.md"), "rules 1");
+  assert.equal(sendTo(openings, site), "hello", "written again with the same content");
+  writeFileSync(at("RULES.md"), "rules 2");
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+  writeFileSync(at("site.md"), "site 2");
+  assert.equal(sendTo(openings, site), "hello", "most likely this session's own note");
+  pass(6 * 3600_000);
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+  assert.equal(sendTo(openings, site), "hello");
+  openings.observe({ type: "session.event", event: { sessionId: site.id, payload: { type: "native.compact" } } });
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+  openings.observe({ type: "session.updated", session: { ...site, projectPath: "/elsewhere" } });
+  assert.equal(sendTo(openings, site), "hello\n\nRead the rules.", "moved to another project");
+});
+
+test("opening: a message sent again is the same message", () => {
+  const { at, open } = openingSetup("resend");
+  const site = session("/work/site");
+  let openings = open();
+  openings.observe({ type: "ready", sessions: [site] });
+  const requestId = randomUUID();
+  const left = sendTo(openings, site, "hello", { requestId, ok: null });
+  assert.equal(sendTo(openings, site, "and more", { ok: null }), "and more", "not twice while the first is on its way");
+  openings.close();
+  openings = open();
+  openings.observe({ type: "ready", sessions: [site] });
+  writeFileSync(at("RULES.md"), "rules 2");
+  assert.equal(sendTo(openings, site, "hello", { requestId }), left);
+  assert.equal(sendTo(openings, site), "hello", "told by the message that was sent again");
+  const plain = randomUUID();
+  sendTo(openings, site, "plain", { requestId: plain, ok: null });
+  writeFileSync(at("RULES.md"), "rules 3");
+  assert.equal(sendTo(openings, site, "plain", { requestId: plain }), "plain");
+});
+
+test("opening: refused messages, commands, long messages and lines already there", () => {
+  const { open } = openingSetup("edges");
+  const openings = open();
+  const [a, b, c] = [session("/home"), session("/home"), session("/home")];
+  openings.observe({ type: "ready", sessions: [a, b, c] });
+  assert.match(sendTo(openings, a, "hello", { ok: false }), /rules\.$/);
+  assert.match(sendTo(openings, a), /rules\.$/, "the service did not take the first one");
+  assert.equal(sendTo(openings, b, "/compact"), "/compact");
+  const long = "x".repeat(15_990);
+  assert.equal(sendTo(openings, b, long), long);
+  assert.match(sendTo(openings, b), /rules\.$/, "the next one with room gets it");
+  assert.equal(sendTo(openings, c, "hello\n\nRead the rules."), "hello\n\nRead the rules.");
+  assert.equal(sendTo(openings, c), "hello");
+});
+
+test("opening: whether the session opened the rules is noted", () => {
+  const { at, open, saved } = openingSetup("read");
+  const openings = open();
+  const site = session("/work/site");
+  openings.observe({ type: "ready", sessions: [site] });
+  sendTo(openings, site);
+  const tool = (input) => openings.observe({ type: "session.event", event: { sessionId: site.id, payload: { type: "tool.requested", toolId: "1", name: "Bash", input } } });
+  tool("ls /work/site");
+  assert.equal(saved().sessions[site.id].read, undefined);
+  tool(`cat ${at("RULES.md")}`);
+  assert.equal(saved().sessions[site.id].read, 1_000_000);
+  openings.observe({ type: "session.deleted", sessionId: site.id });
+  assert.deepEqual(saved().sessions, {});
+});
+
+test("opening: without a file, or with a broken one, messages leave as written", async () => {
+  const { at, open, write } = openingSetup("broken");
+  const site = session("/work/site");
+  const { control, sent } = fakeConnection({ openings: open() });
+  control.observe({ type: "ready", adapter: "simulation", sessions: [site] });
+  const relay = (text) => { void control.relay({ type: "message.send", requestId: randomUUID(), sessionId: site.id, text }).catch(() => {}); return sent.at(-1).text; };
+  const type = (text) => { const message = { type: "message.send", requestId: randomUUID(), sessionId: site.id, text }; control.fromWindow(message); return message.text; };
+  rmSync(at("openings.json"));
+  assert.deepEqual([relay("a"), type("b")], ["a", "b"]);
+  for (const broken of ["{", "null", '{"openings":3}', '{"openings":[null,{"id":"x","paths":"/","line":"y"}]}']) {
+    writeFileSync(at("openings.json"), broken);
+    assert.deepEqual([relay("a"), type("b")], ["a", "b"], broken);
+  }
+  write([{ id: "other", paths: ["/"], line: "Read this." }]);
+  assert.equal(relay("from the phone"), "from the phone\n\nRead this.");
+  control.observe({ type: "response", requestId: sent.at(-1).requestId, ok: true });
+  assert.equal(type("typed"), "typed");
+  control.close();
+});
+
 test("control socket: state, the five commands only, and replies", async (t) => {
   const env = { MOBICODEX_CCDESK_DIR: join(scratch, "control") };
   const abort = new AbortController();
@@ -192,6 +336,7 @@ test("control socket: state, the five commands only, and replies", async (t) => 
   const info = JSON.parse(readFileSync(path.replace(/\.sock$/, ".json"), "utf8"));
   assert.equal(info.service, "wss://service.example/ws");
   assert.equal(info.socket, path);
+  assert.equal(info.openingVersion, 1);
   assert.ok(logs.includes("MobiCodex control: relayed approval.reply."));
 
   abort.abort();
