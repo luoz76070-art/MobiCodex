@@ -4,7 +4,7 @@
 
 ## 它做什么
 
-- **不改原版**：复制一份客户端到 `~/Applications/CC Desk Tunnel（手机控制）.app`，只改副本 `app.asar` 里的转发层 `electron/proxy-bridge.mjs`（加 5 处挂钩），再放进 `electron/mobicodex-control.mjs`。
+- **不改原版**：复制一份客户端到 `~/Applications/CC Desk Tunnel（手机控制）.app`，只改副本 `app.asar` 里的转发层 `electron/proxy-bridge.mjs`（加 5 处挂钩），再放进 `electron/mobicodex-control.mjs` 和 `electron/mobicodex-opening.mjs`。
 - **本机接口**：副本的主进程开一个 Unix socket（目录 `~/.mobicodex/ccdesk/`，权限 0700；socket 0600），不开网络端口。
 - **只放行五种指令**：`message.send`、`approval.reply`、`run.cancel`、`run.continue`、`run.task.stop`。删会话、改设置、登录、终端等一律拒绝。
 - **借窗口的连接发出**：指令进的是窗口现有的连接，服务端看到的就是这台电脑在操作，命令照样在这台电脑上执行，手机发的消息在窗口里和自己打字一样。
@@ -61,6 +61,25 @@ node integrations/cc-desk/patch.mjs install
 - 连上时和状态变化时推送 `{"event":"state","state":{"connected":true,"writable":true,"adapter":"claude-code","connectionId":"…","serviceVersion":"0.3.2","protocolVersion":17,"device":{"id":"…","name":"…"},"controlVersion":1}}`。`writable` 在执行通道就绪后才为真；`device` 是窗口登录时报的设备 ID 和设备名（窗口带了平台时也带 `platform`），窗口还没登录时为 `null`。
 - `requestId` 就是这条消息的 ID：超时或连接中断后用同一个 `requestId` 重发，服务端不会重复执行。
 
+## 开场行（可选）
+
+CC Desk 的每个会话都在服务端一个空目录里开始，这台电脑上项目自己的规则和进展，不说就没人读。在 `~/.mobicodex/ccdesk/` 放一个 `openings.json`，副本就会在会话的第一条消息末尾（空一行）加上你写好的一行，窗口、手机和定时任务发起的都算。没有这个文件，什么都不加；删掉文件立即停用，不用重启。
+
+```json
+{ "openings": [
+  { "id": "其他", "paths": ["/"], "line": "先读 ~/notes/rules.md。", "now": ["/Users/me/notes/rules.md"] },
+  { "id": "网站", "paths": ["/Users/me/site"], "line": "先读 ~/notes/rules.md 和 ~/notes/site.md。", "again": "网站的说明有更新，重读一遍。",
+    "now": ["/Users/me/notes/rules.md"], "later": ["/Users/me/notes/site.md"] },
+  { "id": "不加", "paths": ["/Users/me/site/jobs"], "line": null }
+] }
+```
+
+- 按会话的项目目录找，路径最长的一条生效；`/` 管其余所有目录，`"line": null` 表示不加。
+- 同一个会话只说一次。以下情况再说一次（用 `again`，没有就用 `line`）：`now` 里的文件内容变了；`later` 里的文件变了，而且离上次说过去了 6 小时；上下文压缩过。
+- `/compact` 这类斜杠命令不加；加上后超过服务端的 16000 字上限也不加，留给下一条。
+- 服务端拒绝“编号相同、内容不同”的重发，所以每条消息加过什么记在 `<配置目录的哈希>.openings.json`（0600），重发时原样加回去。里面没有你写的消息，只有会话 ID、时间和加过的那一行；`read` 是看到会话真的打开了 `now` 第一个文件的时间，`tools` 是看到它干了别的、还没读的时间；只有窗口或手机正跟着的会话看得到，两个都没有就是不知道。
+- 加的这一行会显示在你自己的消息里。
+
 ## 边界
 
 - 副本要开着手机才能操作；服务端按设备隔离会话时，连看也要副本开着。
@@ -69,6 +88,6 @@ node integrations/cc-desk/patch.mjs install
 
 ## 测试
 
-- `pnpm test:ccdesk`：asar 读写、挂钩、指令过滤与回复路由、本机接口（CI 运行）。
+- `pnpm test:ccdesk`：asar 读写、挂钩、指令过滤与回复路由、本机接口、开场行（CI 运行）。
 - `apps/relay/tests/ccDesk.test.mjs`（也在 `pnpm test:ccdesk` 里）：网关的 CC Desk 接入，对着进程内的假服务端和假本机接口。
 - 本地端到端（需要 CC Desk 服务端程序，不在本仓库）：`test/e2e-fixture.mjs` 让改过的转发层连离线模拟模式的服务端；`test/e2e-electron.mjs` 用副本本身、独立配置目录登录模拟服务端，经本机接口发消息并截图；`test/e2e-gateway.mjs` 让网关的 CC Desk 接入对着模拟服务端和改过的转发层，从手机这一侧发消息、审批、回答提问、停止（先构建 relay）。

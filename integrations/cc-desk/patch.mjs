@@ -22,6 +22,7 @@ export const SUPPORTED = Object.freeze({
 });
 export const BRIDGE = "electron/proxy-bridge.mjs";
 export const CONTROL = "electron/mobicodex-control.mjs";
+export const OPENING = "electron/mobicodex-opening.mjs";
 const ASAR = "Contents/Resources/app.asar";
 const here = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SOURCE = "/Applications/CC Desk Tunnel.app";
@@ -96,6 +97,7 @@ export function changesFor(bridge) {
   return {
     [BRIDGE]: Buffer.from(patchBridge(bridge.toString("utf8")), "utf8"),
     [CONTROL]: readFileSync(join(here, "control.mjs")),
+    [OPENING]: readFileSync(join(here, "mobicodex-opening.mjs")),
   };
 }
 
@@ -105,6 +107,7 @@ function smokeImport(changes) {
   try {
     writeFileSync(join(directory, "proxy-bridge.mjs"), changes[BRIDGE]);
     writeFileSync(join(directory, "mobicodex-control.mjs"), changes[CONTROL]);
+    writeFileSync(join(directory, "mobicodex-opening.mjs"), changes[OPENING]);
     const url = pathToFileURL(join(directory, "proxy-bridge.mjs")).href;
     const result = spawnSync(process.execPath, ["--input-type=module", "-e",
       `const m = await import(${JSON.stringify(url)}); if (typeof m.openProxyBridge !== "function") process.exit(3);`], { encoding: "utf8" });
@@ -145,13 +148,14 @@ export function install({ source = DEFAULT_SOURCE, target = DEFAULT_TARGET, forc
   execFileSync("ditto", ["--noqtn", source, target]);
   spawnSync("xattr", ["-dr", "com.apple.quarantine", target]);
   writeAsar(original.archive, changes, join(target, ASAR));
-  // Read the copy back: the two changed files as intended, every other file byte for byte the original's.
+  // Read the copy back: the changed files as intended, every other file byte for byte the original's.
   const copy = readAsar(join(target, ASAR));
   for (const file of packedFiles(original.archive)) {
     const expected = changes[file] ?? readEntry(original.archive, file);
     if (Buffer.compare(readEntry(copy, file), expected) !== 0) throw new Error(`The copy's ${file} is not what was written.`);
   }
-  if (Buffer.compare(readEntry(copy, CONTROL), changes[CONTROL]) !== 0) throw new Error(`The copy's ${CONTROL} is not what was written.`);
+  for (const file of [CONTROL, OPENING])
+    if (Buffer.compare(readEntry(copy, file), changes[file]) !== 0) throw new Error(`The copy's ${file} is not what was written.`);
   return { target, bridgeSha256: sha256(changes[BRIDGE]), controlSha256: sha256(changes[CONTROL]) };
 }
 
@@ -191,6 +195,7 @@ export function extract({ source = DEFAULT_SOURCE, out }) {
   writeFileSync(join(out, "proxy-bridge.original.mjs"), original.bridge);
   writeFileSync(join(out, "proxy-bridge.mjs"), changes[BRIDGE]);
   writeFileSync(join(out, "mobicodex-control.mjs"), changes[CONTROL]);
+  writeFileSync(join(out, "mobicodex-opening.mjs"), changes[OPENING]);
   return out;
 }
 
