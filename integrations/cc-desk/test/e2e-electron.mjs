@@ -22,6 +22,8 @@ const scratch = mkdtempSync(join(tmpdir(), "ccdesk-electron-"));
 const profile = join(scratch, "profile");
 const controlDir = join(scratch, "control");
 mkdirSync(args.out, { recursive: true });
+mkdirSync(controlDir, { mode: 0o700 });
+writeFileSync(join(controlDir, "openings.json"), JSON.stringify({ openings: [{ id: "test", paths: ["/tmp/mobicodex-control-test"], line: "（先读这台电脑上的规则）" }] }));
 const children = [];
 const check = (name, fn) => { fn(); console.log(`ok - ${name}`); };
 
@@ -140,11 +142,16 @@ try {
   // Open the session in the window: the phone's message is in its history.
   await page.evaluate(`(() => { const item = [...document.querySelectorAll('*')].reverse().find((e) => e.childElementCount === 0 && e.textContent.trim() === '手机控制测试'); item.click(); })()`);
   await until(() => page.evaluate(`document.body.innerText.includes('来自手机的第一条消息')`), "phone message in the window");
+  const lines = () => page.evaluate(`document.body.innerText.split("（先读这台电脑上的规则）").length - 1`);
+  const opened = await lines();
+  check("the session's first message ends with the opening line", () => assert.ok(opened >= 1));
   await page.screenshot("4-session-open.png");
   const second = await control.ask({ op: "command", command: { type: "message.send", requestId: randomUUID(), sessionId: session, text: "窗口打开时手机发的第二条", scenario: "chat" } });
   await until(() => page.evaluate(`document.body.innerText.includes('窗口打开时手机发的第二条')`), "live phone message in the window");
   await sleep(2500);
   await page.screenshot("5-live-message.png");
+  const later = await lines();
+  check("the second does not", () => assert.equal(later, opened));
   check("with the session open, the phone's message appears in the window live", () => assert.equal(second.response.ok, true));
   const logDir = join(profile, "logs");
   const logText = existsSync(logDir) ? readdirSync(logDir).map((name) => readFileSync(join(logDir, name), "utf8")).join("\n") : "";
