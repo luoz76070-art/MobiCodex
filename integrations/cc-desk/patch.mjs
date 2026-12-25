@@ -38,6 +38,7 @@ export const HOOKS = Object.freeze([
       "",
       "\t\tconst mobicodex = mobicodexAttachControl({",
       "\t\t\tsend: (text) => remote.send(text),",
+      "\t\t\ttoWindow: (text) => { if (local.readyState === import_websocket.default.OPEN) local.send(text); },",
       "\t\t\tisOpen: () => verified && remote.readyState === import_websocket.default.OPEN,",
       "\t\t\tsignal: current.controller.signal,",
       "\t\t\tlog,",
@@ -46,7 +47,7 @@ export const HOOKS = Object.freeze([
       "\t\t});",
     ].join("\n"),
   },
-  { name: "window frames", after: 'const message = JSON.parse(raw.toString("utf8"));', insert: "\n\t\t\t\tmobicodex.fromWindow(message);" },
+  { name: "window frames", after: 'const message = JSON.parse(raw.toString("utf8"));', insert: "\n\t\t\t\tif (mobicodex.fromWindow(message) === false) return;" },
   {
     name: "service frames",
     before: 'if (message.type === "connection.error" && message.client) release = message.client;',

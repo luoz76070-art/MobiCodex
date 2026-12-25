@@ -49,12 +49,12 @@ test("bridge hooks: each anchor is used once and nothing else changes", () => {
   assert.ok(patched.startsWith(IMPORT_LINE));
   assert.match(patched, /const mobicodex = mobicodexAttachControl\(\{/);
   assert.match(patched, /let offerReceived = false;\n\t\tconst mobicodex/);
-  assert.match(patched, /mobicodex\.fromWindow\(message\);/);
+  assert.match(patched, /if \(mobicodex\.fromWindow\(message\) === false\) return;/);
   assert.match(patched, /mobicodex\.observe\(message\);\n\t\t\tif \(message\.type === "connection\.error"/);
   assert.match(patched, /\} else if \(mobicodex\.consume\(message\)\) \{\} else if \(local\.readyState/);
   const stripped = patched.slice(IMPORT_LINE.length)
     .replace(/\n\t\tconst mobicodex = mobicodexAttachControl\(\{[\s\S]*?\n\t\t\}\);/, "")
-    .replace("\n\t\t\t\tmobicodex.fromWindow(message);", "")
+    .replace("\n\t\t\t\tif (mobicodex.fromWindow(message) === false) return;", "")
     .replace("mobicodex.observe(message);\n\t\t\t", "")
     .replace("} else if (mobicodex.consume(message)) {} else if", "} else if");
   assert.equal(stripped, bridge);
@@ -128,6 +128,112 @@ test("control: live events of a session only the phone drives stay off the windo
   control.close();
   await assert.rejects(sending, { code: "connection_closed" });
   await assert.rejects(control.relay({ type: "run.continue", requestId: randomUUID(), sessionId: A }), { code: "not_connected" });
+});
+
+test("control: a scheduled task goes before the read of its session, and again when refused for now", async () => {
+  const shown = [];
+  const logs = [];
+  const pace = { again: 5, slowest: 10, patience: 400, idle: 60, settle: 20 };
+  const carried = [];
+  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), log: (line) => logs.push(line), carried, pace });
+  // As the bridge does: what the hooks let through goes on.
+  const window = (message) => { if (control.fromWindow(message) !== false) sent.push(message); };
+  const service = (message) => { control.observe(message); if (!control.consume(message)) shown.push(message); };
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const made = (title) => {
+    const [requestId, sessionId] = [randomUUID(), randomUUID()];
+    window({ type: "session.create", requestId, title, projectPath: "/tmp/x" });
+    service({ type: "response", requestId, ok: true, sessionId });
+    window({ type: "session.status", requestId: randomUUID(), sessionId });
+    return sessionId;
+  };
+  service({ type: "ready", adapter: "claude-code" });
+  const refused = (requestId, code = "native_busy") => service({ type: "response", requestId, ok: false, code, message: "later" });
+
+  const task = made("每周审核");
+  assert.equal(sent.at(-1).type, "session.create", "the read waits");
+  const requestId = randomUUID();
+  window({ type: "message.send", requestId, sessionId: task, text: "[定时任务「每周审核」· 计划时间 …]\n\n做事" });
+  shown.length = 0;
+  refused(requestId);
+  await pause(30);
+  const second = sent.at(-1);
+  assert.deepEqual([second.type, second.text.endsWith("做事"), second.requestId === requestId, shown.length], ["message.send", true, false, 0]);
+  refused(second.requestId, "capacity");
+  await pause(30);
+  const third = sent.at(-1);
+  service({ type: "response", requestId: third.requestId, ok: true, sessionId: task });
+  assert.deepEqual(shown, [{ type: "response", requestId, ok: true, sessionId: task }], "the window hears of the outcome, as of its own request");
+  assert.equal(sent.at(-1), third, "the read still waits for the run to settle");
+  await pause(40);
+  assert.equal(sent.at(-1).type, "session.status");
+  assert.deepEqual(logs, ["MobiCodex control: scheduled task refused (native_busy); trying again.", "MobiCodex control: scheduled task sent after 3 attempts."]);
+
+  // Not for good reasons, not for ever.
+  const other = randomUUID();
+  window({ type: "message.send", requestId: other, sessionId: task, text: "[定时任务「每周审核」]" });
+  refused(other, "other_device");
+  assert.equal(shown.at(-1).code, "other_device");
+  const late = randomUUID();
+  window({ type: "message.send", requestId: late, sessionId: task, text: "[定时任务「每周审核」]" });
+  for (let count = sent.length, id = late; shown.at(-1).requestId !== late; count = sent.length) {
+    refused(id);
+    for (let i = 0; i < 50 && sent.length === count && shown.at(-1).requestId !== late; i++) await pause(2);
+    id = sent.at(-1).requestId;
+  }
+  assert.deepEqual([shown.at(-1).ok, shown.at(-1).code], [false, "native_busy"]);
+
+  // What the user does is left alone, and a read is not held for a message that does not come.
+  made("新会话");
+  assert.equal(sent.at(-1).type, "session.status");
+  const typed = randomUUID();
+  window({ type: "message.send", requestId: typed, sessionId: task, text: "你好" });
+  refused(typed);
+  assert.equal(shown.at(-1).requestId, typed);
+  const before = sent.length;
+  made("没有发话的任务");
+  assert.equal(sent.length, before + 1);
+  await pause(90);
+  assert.equal(sent.at(-1).type, "session.status");
+
+  // The connection ends while one is waiting: nothing more on this one, and on with it over the next.
+  const closing = randomUUID();
+  window({ type: "message.send", requestId: closing, sessionId: task, text: "[定时任务「每周审核」] 断线" });
+  refused(closing);
+  const [count, seen] = [sent.length, shown.length];
+  control.close();
+  await pause(30);
+  assert.equal(sent.length, count, "nothing is sent on a closed connection");
+  const next = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), carried, pace });
+  await pause(80);
+  assert.equal(next.sent.length, 0, "not before the new connection can run commands");
+  next.control.observe({ type: "tunnel.ready" });
+  await pause(90);
+  assert.deepEqual([next.sent.length, next.sent[0].text, next.sent[0].sessionId], [1, "[定时任务「每周审核」] 断线", task]);
+  const taken = { type: "response", requestId: next.sent[0].requestId, ok: true, sessionId: task };
+  next.control.observe(taken);
+  assert.equal(next.control.consume(taken), true);
+  assert.deepEqual([shown.length, carried.length], [seen, 0], "the new window did not ask for it");
+  next.control.close();
+});
+
+test("control: a scheduled task sent again keeps its opening line", async () => {
+  const { open, saved } = openingSetup("task");
+  const site = session("/work/site");
+  const { control, sent } = fakeConnection({ openings: open(), pace: { again: 1, slowest: 2, patience: 1000, idle: 50, settle: 5 } });
+  control.observe({ type: "ready", adapter: "claude-code", sessions: [site] });
+  const requestId = randomUUID();
+  const message = { type: "message.send", requestId, sessionId: site.id, text: "[定时任务「x」]\n\n做事" };
+  control.fromWindow(message);
+  control.observe({ type: "response", requestId, ok: false, code: "native_busy" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(sent[0].text, "[定时任务「x」]\n\n做事\n\nRead the rules and site.");
+  control.observe({ type: "response", requestId: sent[0].requestId, ok: true, sessionId: site.id });
+  assert.equal(saved().sessions[site.id].id, "site");
+  const next = { type: "message.send", requestId: randomUUID(), sessionId: site.id, text: "再来" };
+  control.fromWindow(next);
+  assert.equal(next.text, "再来");
+  control.close();
 });
 
 test("control: hooks never throw into the bridge", () => {
