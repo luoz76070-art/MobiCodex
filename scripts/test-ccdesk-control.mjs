@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { encodeAsar, packedFiles, readAsar, readEntry, withChanges } from "../integrations/cc-desk/asar.mjs";
-import { attachControl, createConnectionControl, RELAYED, socketPathFor } from "../integrations/cc-desk/control.mjs";
+import { attachControl, createConnectionControl, recordTask, RELAYED, socketPathFor, taskWanted } from "../integrations/cc-desk/control.mjs";
 import { createOpenings } from "../integrations/cc-desk/mobicodex-opening.mjs";
 import { HOOKS, IMPORT_LINE, patchBridge } from "../integrations/cc-desk/patch.mjs";
 
@@ -135,7 +135,9 @@ test("control: a scheduled task goes before the read of its session, and again w
   const logs = [];
   const pace = { again: 5, slowest: 10, patience: 400, idle: 60, settle: 20 };
   const carried = [];
-  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), log: (line) => logs.push(line), carried, pace });
+  const became = [];
+  const onTask = (task) => became.push([task.name, task.state, task.code ?? ""]);
+  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), log: (line) => logs.push(line), carried, pace, onTask });
   // As the bridge does: what the hooks let through goes on.
   const window = (message) => { if (control.fromWindow(message) !== false) sent.push(message); };
   const service = (message) => { control.observe(message); if (!control.consume(message)) shown.push(message); };
@@ -158,12 +160,15 @@ test("control: a scheduled task goes before the read of its session, and again w
   refused(requestId);
   await pause(30);
   const second = sent.at(-1);
-  assert.deepEqual([second.type, second.text.endsWith("做事"), second.requestId === requestId, shown.length], ["message.send", true, false, 0]);
+  assert.deepEqual([second.type, second.text.endsWith("做事"), second.requestId === requestId], ["message.send", true, false]);
+  const told = { type: "response", requestId, ok: true, sessionId: task };
+  assert.deepEqual(shown, [told], "the window waits ten seconds only, so it is told at once");
   refused(second.requestId, "capacity");
   await pause(30);
   const third = sent.at(-1);
   service({ type: "response", requestId: third.requestId, ok: true, sessionId: task });
-  assert.deepEqual(shown, [{ type: "response", requestId, ok: true, sessionId: task }], "the window hears of the outcome, as of its own request");
+  assert.deepEqual(shown, [told], "and once");
+  assert.deepEqual(became, [["每周审核", "waiting", "native_busy"], ["每周审核", "sent", ""]]);
   assert.equal(sent.at(-1), third, "the read still waits for the run to settle");
   await pause(40);
   assert.equal(sent.at(-1).type, "session.status");
@@ -175,13 +180,14 @@ test("control: a scheduled task goes before the read of its session, and again w
   refused(other, "other_device");
   assert.equal(shown.at(-1).code, "other_device");
   const late = randomUUID();
-  window({ type: "message.send", requestId: late, sessionId: task, text: "[定时任务「每周审核」]" });
-  for (let count = sent.length, id = late; shown.at(-1).requestId !== late; count = sent.length) {
+  window({ type: "message.send", requestId: late, sessionId: task, text: "[定时任务「没完没了」· 计划时间 …]\n\n做事" });
+  for (let count = sent.length, id = late; became.at(-1)[1] !== "failed"; count = sent.length) {
     refused(id);
-    for (let i = 0; i < 50 && sent.length === count && shown.at(-1).requestId !== late; i++) await pause(2);
+    for (let i = 0; i < 50 && sent.length === count && became.at(-1)[1] !== "failed"; i++) await pause(2);
     id = sent.at(-1).requestId;
   }
-  assert.deepEqual([shown.at(-1).ok, shown.at(-1).code], [false, "native_busy"]);
+  assert.deepEqual(became.at(-1), ["没完没了", "failed", "native_busy"]);
+  assert.equal(shown.filter((message) => message.requestId === late).length, 1);
 
   // What the user does is left alone, and a read is not held for a message that does not come.
   made("新会话");
@@ -200,6 +206,7 @@ test("control: a scheduled task goes before the read of its session, and again w
   const closing = randomUUID();
   window({ type: "message.send", requestId: closing, sessionId: task, text: "[定时任务「每周审核」] 断线" });
   refused(closing);
+  assert.equal(shown.at(-1).requestId, closing);
   const [count, seen] = [sent.length, shown.length];
   control.close();
   await pause(30);
@@ -215,6 +222,91 @@ test("control: a scheduled task goes before the read of its session, and again w
   assert.equal(next.control.consume(taken), true);
   assert.deepEqual([shown.length, carried.length], [seen, 0], "the new window did not ask for it");
   next.control.close();
+});
+
+test("control: a waiting task that is switched off is dropped, and one run again by hand goes out once", async () => {
+  const shown = [];
+  const became = [];
+  let on = true;
+  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), wanted: () => on, onTask: (task) => became.push(task.state), pace: { again: 5, slowest: 1000, patience: 5000, idle: 5000, settle: 5 } });
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = randomUUID();
+  const run = (text) => {
+    const message = { type: "message.send", requestId: randomUUID(), sessionId, text };
+    if (control.fromWindow(message) !== false) sent.push(message);
+    return message.requestId;
+  };
+  const refuse = () => control.observe({ type: "response", requestId: sent.at(-1).requestId, ok: false, code: "capacity" });
+  run("[定时任务「甲」· 计划时间 1]\n\n做事");
+  refuse(); // the next attempt is half a second away
+  const again = run("[定时任务「甲」· 计划时间 2]\n\n做事");
+  assert.deepEqual([sent.length, sent[1].text.includes("计划时间 1"), shown.at(-1).requestId, shown.at(-1).ok], [2, true, again, true]);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(sent.length, 2, "the attempt that was planned is not made as well");
+  refuse();
+  run("[定时任务「乙」· 计划时间 2]\n\n别的事");
+  assert.equal(sent.length, 3, "another task is another message");
+  on = false;
+  refuse();
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  assert.equal(sent.length, 3);
+  assert.deepEqual(became, ["waiting", "waiting", "stopped", "stopped"]);
+  control.close();
+});
+
+test("control: a task's message lost with the connection goes again only if it never arrived", async () => {
+  const pace = { again: 5, slowest: 10, patience: 5000, idle: 5, settle: 5 };
+  for (const [what, change, times, state] of [
+    ["as it was", {}, 1, null],
+    ["changed since", { updatedAt: "2026-01-02T00:00:00Z" }, 0, "sent"],
+    ["running", { activeRun: { id: randomUUID(), status: "running" } }, 0, "sent"],
+    ["gone", null, 0, "unknown"],
+  ]) {
+    const carried = [];
+    const became = [];
+    const session = { id: randomUUID(), projectPath: "/x", updatedAt: "2026-01-01T00:00:00Z", activeRun: null };
+    const first = fakeConnection({ carried, pace });
+    first.control.observe({ type: "ready", adapter: "claude-code", sessions: [session] });
+    first.control.fromWindow({ type: "message.send", requestId: randomUUID(), sessionId: session.id, text: "[定时任务「甲」· 计划时间 1]\n\n做事" });
+    first.control.close();
+    const next = fakeConnection({ carried, pace, onTask: (task) => became.push(task.state) });
+    next.control.observe({ type: "ready", adapter: "claude-code", sessions: change ? [{ ...session, ...change }] : [] });
+    next.control.observe({ type: "tunnel.ready" });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual([next.sent.length, became[0] ?? null], [times, state], what);
+    next.control.close();
+  }
+  // Away for longer than a task is tried for: said, not silent.
+  const became = [];
+  const late = fakeConnection({ carried: [{ name: "甲", until: Date.now() - 1, message: { sessionId: randomUUID() } }], pace, onTask: (task) => became.push([task.state, task.code]) });
+  late.control.observe({ type: "tunnel.ready" });
+  assert.deepEqual([late.sent.length, became], [0, [["failed", "not_connected"]]]);
+});
+
+test("control: whether a task is still wanted, and the record of tasks", () => {
+  const file = join(scratch, "schedules.json");
+  const task = { name: "每周审核", prompt: "做事" };
+  const write = (tasks) => writeFileSync(file, `\uFEFF${JSON.stringify({ tasks })}`);
+  const weekly = { type: "weekly", days: [7], time: "20:40" };
+  assert.equal(taskWanted(join(scratch, "nothing.json"), task), true);
+  for (const [tasks, wanted] of [
+    [[{ ...task, enabled: true, schedule: weekly }], true],
+    [[{ ...task, enabled: false, schedule: weekly }], false],
+    [[], false],
+    [[{ ...task, prompt: "改过的事", schedule: weekly }], true],
+    [[{ ...task, prompt: "另一件", schedule: { type: "once", at: "2026-01-01T09:00" } }], false],
+    [[{ ...task, prompt: " 做事\n", schedule: { type: "once", at: "2026-01-01T09:00" } }], true],
+    ["broken", true],
+  ]) {
+    write(tasks);
+    assert.equal(taskWanted(file, task), wanted, JSON.stringify(tasks));
+  }
+  const record = join(scratch, "one.tasks.json");
+  recordTask(record, { name: "a", since: 1, state: "waiting", tries: 1 }, 5);
+  recordTask(record, { name: "a", since: 1, state: "sent", tries: 3 }, 6);
+  for (let i = 0; i < 40; i++) recordTask(record, { name: "b", since: i, state: "failed", tries: 9 }, 7);
+  const { tasks } = JSON.parse(readFileSync(record, "utf8"));
+  assert.deepEqual([tasks.length, tasks.at(-1).since], [30, 39]);
 });
 
 test("control: a scheduled task sent again keeps its opening line", async () => {
@@ -316,6 +408,28 @@ test("opening: told again when the rules change, when the project moved on for a
   assert.equal(sendTo(openings, site), "hello\n\nRead the rules.", "moved to another project");
 });
 
+test("opening: a compaction out of sight shows in the session's record", () => {
+  const { open, saved } = openingSetup("away");
+  let openings = open();
+  const site = session("/work/site");
+  const record = (compacted) => ({ type: "session.updated", session: { ...site, ...(compacted === undefined ? {} : { prompt: { projectPath: site.projectPath, compacted } }) } });
+  openings.observe({ type: "ready", sessions: [site] });
+  sendTo(openings, site);
+  openings.observe(record(undefined));
+  assert.equal(sendTo(openings, site), "hello");
+  openings.observe(record(true));
+  openings.observe(record(true));
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+  openings.observe(record(true));
+  openings = open(); // a restart in between, with the flag still up
+  openings.observe({ ...record(true), type: "ready", session: undefined, sessions: [record(true).session] });
+  assert.equal(sendTo(openings, site), "hello", "once for each compaction");
+  openings.observe(record(undefined));
+  assert.equal(saved().sessions[site.id].compacted, undefined);
+  openings.observe(record(true));
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+});
+
 test("opening: a message sent again is the same message", () => {
   const { at, open } = openingSetup("resend");
   const site = session("/work/site");
@@ -344,6 +458,10 @@ test("opening: refused messages, commands, long messages and lines already there
   assert.match(sendTo(openings, a, "hello", { ok: false }), /rules\.$/);
   assert.match(sendTo(openings, a), /rules\.$/, "the service did not take the first one");
   assert.equal(sendTo(openings, b, "/compact"), "/compact");
+  assert.equal(sendTo(openings, b, "/review src/a.ts"), "/review src/a.ts");
+  const d = session("/home");
+  openings.observe({ type: "session.updated", session: d });
+  assert.match(sendTo(openings, d, "/Users/me/shot.png 看看这张图"), /rules\.$/, "a path is not a command");
   const long = "x".repeat(15_990);
   assert.equal(sendTo(openings, b, long), long);
   assert.match(sendTo(openings, b), /rules\.$/, "the next one with room gets it");
@@ -443,7 +561,7 @@ test("control socket: state, the five commands only, and replies", async (t) => 
   const info = JSON.parse(readFileSync(path.replace(/\.sock$/, ".json"), "utf8"));
   assert.equal(info.service, "wss://service.example/ws");
   assert.equal(info.socket, path);
-  assert.equal(info.openingVersion, 1);
+  assert.equal(info.openingVersion, 2);
   assert.ok(logs.includes("MobiCodex control: relayed approval.reply."));
 
   abort.abort();

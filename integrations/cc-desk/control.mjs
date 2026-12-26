@@ -16,7 +16,7 @@
 // - Nothing in here may break the bridge: every hook swallows its own errors and leaves the frame as it was.
 import { createServer, connect } from "node:net";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createOpenings, OPENING_VERSION } from "./mobicodex-opening.mjs";
@@ -34,13 +34,19 @@ const REMEMBERED = 256;
 // (`native_busy`), which the window has it do for a session it just made. The client then reports the task as not
 // sent, leaves an empty session behind and does not try again. So a task's message refused for a reason that passes
 // is sent again for two hours, and the window's read of a session made for a task waits until the message is in.
-// The service answers a requestId only once per connection, so each attempt has a new one; the window hears of the
-// outcome alone. One still refused when the connection ends goes on over the next.
+// The service answers a requestId only once per connection, so each attempt has a new one. The window gives up on an
+// answer after ten seconds and would then call the task not sent, so it is told "sent" at the first such refusal, and
+// what becomes of the task goes into a file of its own (`<profile>.tasks.json`). A task switched off or deleted
+// meanwhile is not sent any more; one the user runs again meanwhile is tried at once instead of going out twice.
+// One still refused when the connection ends goes on over the next, and so does one that was on its way, if its
+// session shows that it never arrived.
 const TASK = Object.freeze({
   text: "[定时任务「", // how the client begins a task's message
   ownTitle: "新会话", // the title of a session the user makes; a task's session has the task's name
   passing: new Set(["native_busy", "capacity", "run_finishing", "session_busy", "input_busy", "execution_offline", "service_upgrading"]),
 });
+const TASK_TEXT = /^\[定时任务「([\s\S]*?)」· 计划时间 ([^\]\n]*)\]\n\n([\s\S]*)$/;
+const MAX_TASKS = 30;
 const PACE = Object.freeze({ again: 1000, slowest: 15_000, patience: 2 * 60 * 60_000, idle: 5000, settle: 1500 });
 
 // One socket per client profile (CC Desk runs one process per connection, each with a profile of its own).
@@ -59,7 +65,7 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 const guard = (fn, fallback) => (value) => { try { return fn(value); } catch { return fallback; } };
 
 // What one connection of the window needs: relaying, and keeping the window's frames as they would have been.
-export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {}, openings = null, toWindow = () => {}, carried = [], pace = PACE }) {
+export function createConnectionControl({ send, isOpen = () => true, log = () => {}, timeoutMs = 30_000, onState = () => {}, openings = null, toWindow = () => {}, carried = [], pace = PACE, wanted = () => true, onTask = () => {} }) {
   // An opening line is a courtesy: whatever goes wrong with it, the message leaves as it was written.
   const withOpening = (message) => {
     try {
@@ -77,8 +83,10 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
   const taskSessions = new Map(); // sessionId → { reads: the window's held frames, timer }
   const taskMessages = new Map(); // requestId of the latest attempt → { message, original, tries, until }
   const taskWaiting = new Set(); // refused, to be sent again
+  const updated = new Map(); // sessionId → when the service last changed its record
   const taskTimers = new Set();
   let kept = null; // the frame from the service being handled, when the window is not to see it
+  const note = (task, state, code) => { try { onTask({ name: task.name, planned: task.planned, state, ...(code ? { code } : {}), tries: task.tries, since: task.since }); } catch {} };
   const later = (fn, ms) => {
     const timer = setTimeout(() => { taskTimers.delete(timer); if (!control.closed) try { fn(); } catch {} }, ms);
     timer.unref?.();
@@ -94,12 +102,21 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
   };
   const tryAgain = (task, ms) => {
     taskWaiting.add(task);
-    later(() => {
-      taskWaiting.delete(task);
+    const go = () => {
+      if (!taskWaiting.delete(task)) return;
+      clearTimeout(timer);
+      if (!wanted(task)) {
+        log("MobiCodex control: scheduled task switched off meanwhile; not sent.");
+        note(task, "stopped");
+        quietly("observe", { type: "response", requestId: task.original, ok: false });
+        return releaseReads(task.message.sessionId);
+      }
       const requestId = randomUUID();
       taskMessages.set(requestId, task);
       send(JSON.stringify({ ...task.message, requestId }));
-    }, ms);
+    };
+    const timer = later(go, ms);
+    task.now = go;
   };
   // The service's answer to a task's message. Returns it as the window should have it, or null while trying on.
   function taskAnswered(message) {
@@ -113,16 +130,34 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       if (again) {
         task.tries += 1;
         tryAgain(task, Math.min(pace.slowest, pace.again + task.tries * 500));
+        if (task.tries === 1) note(task, "waiting", message.code);
         kept = message;
+        if (!task.answered) {
+          task.answered = true;
+          toWindow(JSON.stringify({ type: "response", requestId: task.original, ok: true, sessionId }));
+        }
         return null;
       }
-    } else if (task.tries) log(`MobiCodex control: scheduled task sent after ${task.tries + 1} attempts.`);
+      if (task.answered) note(task, "failed", message.code);
+    } else if (task.tries) {
+      log(`MobiCodex control: scheduled task sent after ${task.tries + 1} attempts.`);
+      note(task, "sent");
+    }
     later(() => releaseReads(sessionId), message.ok ? pace.settle : 0);
-    if (message.requestId === task.original) return message;
+    if (!task.answered) return message; // the first attempt's own answer
     kept = message;
-    const answer = { ...message, requestId: task.original };
-    if (!task.carried) toWindow(JSON.stringify(answer)); // the window that asked is gone after a reconnection
-    return answer;
+    return { ...message, requestId: task.original }; // for the opening line, which knows the message by its first id
+  }
+  // After a reconnection: which of the messages that were on their way never arrived. The service changes a session's
+  // record when it takes a message for it, so a record that is as it was means the message has to go again.
+  function settleCarried(sessions) {
+    for (const task of carried.splice(0)) {
+      if (!Object.hasOwn(task, "seen")) { carried.push(task); continue; }
+      const { seen, ...rest } = task;
+      const session = sessions.find((item) => item?.id === task.message.sessionId);
+      if (session && seen && !session.activeRun && session.updatedAt === seen) carried.push(rest);
+      else note(task, session && seen ? "sent" : "unknown");
+    }
   }
   // The sessions the service sends this connection live events for, as the window asked for them...
   let windowSubscriptions = new Set();
@@ -150,7 +185,13 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       if (control.writable === value) return;
       control.writable = value;
       onState();
-      if (value) for (const task of carried.splice(0)) if (Date.now() < task.until) tryAgain({ ...task, carried: true }, pace.idle);
+      if (value) for (const task of carried.splice(0)) {
+        if (Date.now() < task.until) tryAgain(task, pace.idle);
+        else {
+          log("MobiCodex control: scheduled task given up; the connection was gone for too long.");
+          note(task, "failed", "not_connected");
+        }
+      }
     },
     relay(command) {
       return new Promise((resolve, reject) => {
@@ -189,10 +230,21 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       }
       if (message.type === "message.send") {
         const task = typeof message.text === "string" && message.text.startsWith(TASK.text);
+        const [, name = "", planned = "", prompt = message.text] = (task && TASK_TEXT.exec(message.text)) || [];
+        const twin = task && [...taskWaiting].find((item) => item.name === name && item.prompt === prompt);
+        if (twin) { // run again by hand while it waits
+          log("MobiCodex control: scheduled task is waiting already; trying it now.");
+          toWindow(JSON.stringify({ type: "response", requestId: message.requestId, ok: true, sessionId: message.sessionId }));
+          clearTimeout(taskSessions.get(message.sessionId)?.timer);
+          if (message.sessionId !== twin.message.sessionId) releaseReads(message.sessionId);
+          twin.now();
+          return false;
+        }
         message.text = withOpening(message);
         if (task) {
           clearTimeout(taskSessions.get(message.sessionId)?.timer);
-          taskMessages.set(message.requestId, { message: { ...message }, original: message.requestId, tries: 0, until: Date.now() + pace.patience });
+          const since = Date.now();
+          taskMessages.set(message.requestId, { message: { ...message }, original: message.requestId, name, planned, prompt, since, tries: 0, until: since + pace.patience });
         }
       }
       if (message.type === "auth" && typeof message.deviceName === "string") {
@@ -223,6 +275,8 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
         taskSessions.set(message.sessionId, { reads: [], timer: later(() => releaseReads(message.sessionId), pace.idle) });
       switch (message?.type) {
         case "ready":
+          for (const session of message.sessions ?? []) updated.set(session?.id, session?.updatedAt);
+          settleCarried(message.sessions ?? []);
           control.connectionId = message.connectionId ?? null;
           control.adapter = message.adapter ?? null;
           control.serviceVersion = message.version ?? null;
@@ -244,7 +298,12 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
             phoneOnly.clear();
           }
           break;
+        case "session.updated":
+        case "session.snapshot":
+          updated.set(message.session?.id, message.session?.updatedAt);
+          break;
         case "session.deleted":
+          updated.delete(message.sessionId);
           windowSubscriptions.delete(message.sessionId);
           phoneOnly.delete(message.sessionId);
           break;
@@ -279,6 +338,7 @@ export function createConnectionControl({ send, isOpen = () => true, log = () =>
       pending.clear();
       for (const timer of taskTimers) clearTimeout(timer);
       carried.push(...taskWaiting);
+      for (const task of taskMessages.values()) carried.push({ ...task, answered: true, seen: updated.get(task.message.sessionId) ?? null });
       taskWaiting.clear();
       taskMessages.clear();
       taskSessions.clear();
@@ -419,6 +479,33 @@ async function ensureServer(path) {
   return hub.starting;
 }
 
+// Whether the client's own list still has the task switched on. When that cannot be read, it is taken to be.
+export function taskWanted(schedules, { name, prompt }) {
+  let tasks;
+  try {
+    tasks = JSON.parse(readFileSync(schedules, "utf8").replace(/^\uFEFF/, "")).tasks;
+  } catch {
+    return true;
+  }
+  if (!Array.isArray(tasks)) return true;
+  const same = tasks.filter((task) => task?.name === name && task.enabled !== false);
+  // One whose text was changed meanwhile goes out as it was, unless it runs only once: then it is another task.
+  return same.some((task) => String(task.prompt ?? "").trim() === prompt.trim() || task.schedule?.type !== "once");
+}
+// What became of the tasks that were not taken at once, the newest last.
+export function recordTask(file, task, now = Date.now()) {
+  let tasks = [];
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8")).tasks;
+    if (Array.isArray(saved)) tasks = saved;
+  } catch {}
+  tasks = tasks.filter((item) => item?.name !== task.name || item.since !== task.since);
+  tasks.push({ ...task, at: now });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ tasks: tasks.slice(-MAX_TASKS) })}\n`, { mode: 0o600 });
+  renameSync(temporary, file);
+}
+
 const inert = Object.freeze({ fromWindow() {}, observe() {}, consume: () => false });
 
 // Called by the patched bridge for each connection of the window.
@@ -441,6 +528,8 @@ export function attachControl({ send, toWindow, isOpen, signal, log = () => {}, 
       log,
       timeoutMs,
       openings: hub.openings,
+      wanted: (task) => !profile || taskWanted(profile, task),
+      onTask: (task) => recordTask(socketPathFor(profile, env).replace(/\.sock$/, "") + ".tasks.json", task),
       onState: () => {
         if (hub.current === control) announce();
       },

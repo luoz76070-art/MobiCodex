@@ -11,7 +11,10 @@
 // - The entry with the longest path containing the session's project applies; "/" is for everything else, and
 //   `"line": null` keeps a project's sessions as they are.
 // - `again` (or `line`) is added once more when a file in `now` changed, when one in `later` changed and the session
-//   was last told six hours ago or more, or when the session's context was compacted.
+//   was last told six hours ago or more, or when the session's context was compacted. One text for all three, so it
+//   should not name a single reason.
+// - The service sends this connection the events of the session on screen only. A compaction elsewhere shows as
+//   `prompt.compacted` in that session's record, which is true until the session gets its next message.
 // - The service refuses a message sent again with the same requestId and another text, so what was added to a
 //   message is kept, also over a restart, and added to it again.
 // - Whether a session then opened the first file of `now` is noted when its tool calls pass by here. That is known
@@ -19,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
-export const OPENING_VERSION = 1;
+export const OPENING_VERSION = 2;
 const LATER_MS = 6 * 60 * 60 * 1000;
 const MAX_TEXT = 16_000; // the service's limit for a message
 const MAX_CONFIG = 256 * 1024;
@@ -29,6 +32,8 @@ const MAX_MESSAGES = 200;
 
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === "string" && item) : []);
 const within = (path, root) => root === "/" || path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
+// "/compact" or "/review src/a.ts", but not "/Users/me/shot.png what is this?".
+const isCommand = (text) => /^\s*\/[^\s/]+(\s|$)/.test(text);
 const trim = (record, limit) => {
   const keys = Object.keys(record);
   for (const key of keys.slice(0, Math.max(0, keys.length - limit))) delete record[key];
@@ -93,8 +98,8 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       const { sessions, messages } = load();
       const add = (line) => (line ? `${text.trimEnd()}\n\n${line}` : text);
       // "/compact" and the like stay whole; and without a session's project there is no telling what applies to it.
-      const entry = text.trimStart().startsWith("/") || !projects.has(sessionId) ? null : entryFor(projects.get(sessionId));
-      const next = entry && { id: entry.id, now: digest(entry.now), later: digest(entry.later), at: now() };
+      const entry = isCommand(text) || !projects.has(sessionId) ? null : entryFor(projects.get(sessionId));
+      const next = entry && { id: entry.id, now: digest(entry.now), later: digest(entry.later), at: now(), ...(sessions[sessionId]?.compacted ? { compacted: true } : {}) };
       if (Object.hasOwn(messages, requestId)) {
         if (messages[requestId] && next) sending.set(requestId, { sessionId, told: next });
         return add(messages[requestId]);
@@ -121,8 +126,17 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       if (message?.type === "session.create" && typeof message.projectPath === "string") creating.set(message.requestId, message.projectPath);
     },
     observe(message) {
-      const learn = (session) => { if (session?.id && typeof session.projectPath === "string") projects.set(session.id, session.projectPath); };
       const { sessions } = load();
+      const learn = (session) => {
+        if (!session?.id || typeof session.projectPath !== "string") return;
+        projects.set(session.id, session.projectPath);
+        const told = sessions[session.id];
+        const compacted = session.prompt?.compacted === true;
+        if (!told || compacted === (told.compacted === true)) return;
+        if (compacted) told.compacted = told.stale = true;
+        else delete told.compacted;
+        save();
+      };
       switch (message?.type) {
         case "ready":
           for (const session of message.sessions ?? []) learn(session);
@@ -144,6 +158,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
           if (!sent) break;
           sending.delete(message.requestId);
           if (!message.ok) break;
+          if (sent.told.compacted && !sessions[sent.sessionId]?.compacted) delete sent.told.compacted; // cleared meanwhile
           delete sessions[sent.sessionId]; // the newest last: the oldest go first when there are too many
           sessions[sent.sessionId] = sent.told;
           save();
