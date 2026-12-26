@@ -4,7 +4,7 @@
 
 ## 它做什么
 
-- **不改原版**：复制一份客户端到 `~/Applications/CC Desk Tunnel（手机控制）.app`，只改副本 `app.asar` 里的转发层 `electron/proxy-bridge.mjs`（加 5 处挂钩），再放进 `electron/mobicodex-control.mjs` 和 `electron/mobicodex-opening.mjs`。
+- **不改原版**：复制一份客户端到 `~/Applications/CC Desk Tunnel（手机控制）.app`，只改副本 `app.asar` 里的转发层 `electron/proxy-bridge.mjs`（加 6 处挂钩），再放进 `electron/mobicodex-control.mjs` 和 `electron/mobicodex-opening.mjs`。
 - **本机接口**：副本的主进程开一个 Unix socket（目录 `~/.mobicodex/ccdesk/`，权限 0700；socket 0600），不开网络端口。
 - **只放行五种指令**：`message.send`、`approval.reply`、`run.cancel`、`run.continue`、`run.task.stop`。删会话、改设置、登录、终端等一律拒绝。
 - **借窗口的连接发出**：指令进的是窗口现有的连接，服务端看到的就是这台电脑在操作，命令照样在这台电脑上执行，手机发的消息在窗口里和自己打字一样。
