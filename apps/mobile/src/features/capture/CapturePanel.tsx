@@ -70,10 +70,16 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     } finally { working.current = false; if (!lifetime.current.signal.aborted) setBusy(false); }
   }
   function show(value: WorkItem) { setItem(value); setTitle(value.title); setDetail(value.detail); setRaw(value.capture?.rawTranscript ?? null); setFiles([]); setImages([]); }
-  /** The computer changed this card: show its new text as well, unless the user is in the middle of editing. */
+  /**
+   * The computer changed this card. While the user is editing, a new text is not taken over, and neither is its revision:
+   * saving then reports the conflict instead of silently replacing what the computer just wrote.
+   */
   function sync(value: WorkItem) {
     const now = shown.current;
-    if (now.item?.uid === value.uid && now.title === now.item.title && now.detail === now.item.detail) { setTitle(value.title); setDetail(value.detail); }
+    if (now.item?.uid === value.uid && (value.title !== now.item.title || value.detail !== now.item.detail)) {
+      if (now.title !== now.item.title || now.detail !== now.item.detail) return;
+      setTitle(value.title); setDetail(value.detail);
+    }
     setItem(value);
   }
   function reset() { setDraftId(crypto.randomUUID()); setItem(null); setTitle(''); setDetail(''); setRaw(null); setFiles([]); setImages([]); tx.current = null; pending.current = null; textShare.current = false; setNotice(''); setError(''); }

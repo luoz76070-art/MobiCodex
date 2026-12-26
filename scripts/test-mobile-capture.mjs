@@ -139,6 +139,18 @@ test('panel selects photos, creates, edits and deletes saved capture cards throu
   assert.equal(f.calls.find(c=>c.method==='PATCH').body.expectedRevision,1);
   driver.click('删除事项');await until(()=>driver.text().includes('捕获卡已删除'));assert.equal(f.calls.find(c=>c.method==='DELETE').body.expectedRevision,2);
 });
+test('a card the computer changed is shown at once, but never slips under an edit in progress',async t=>{
+  const f=server(),client=captureClient(f.send),save=client.save.bind(client);client.save=(tx,preview)=>save(tx,preview,async file=>file.text());
+  const driver=panelDriver(client);t.after(()=>driver.stop());driver.render();driver.select([file()]);driver.edit('事项标题','截图记录');driver.edit('事项说明','第一版');
+  driver.click('保存事项');await until(()=>driver.text().includes('事项已保存'));
+  const card=()=>driver.nodes().find(n=>n.type==='state-actions').props,detail=()=>driver.nodes().find(n=>n.props?.['aria-label']==='事项说明').props.value;
+  const arrives=fields=>{card().onItem({...card().item,revision:card().item.revision+1,...fields});driver.render();};
+  arrives({detail:'结论：好'});assert.equal(detail(),'结论：好');assert.equal(card().item.revision,2);
+  driver.edit('事项说明','结论：好，我补一句');
+  arrives({state:'in_progress'});assert.equal(card().item.state,'in_progress');assert.equal(card().item.revision,3);assert.equal(detail(),'结论：好，我补一句');
+  arrives({detail:'结论：更好',state:'to_verify'});assert.equal(card().item.revision,3);assert.equal(detail(),'结论：好，我补一句');
+  driver.click('保存修改');await until(()=>f.calls.some(c=>c.method==='PATCH'));assert.equal(f.calls.find(c=>c.method==='PATCH').body.expectedRevision,3);
+});
 test('panel retains frozen transaction on create timeout and only retries the same item',async t=>{
   const f=server({failAt:'create'}),client=captureClient(f.send),save=client.save.bind(client);client.save=(tx,preview)=>save(tx,preview,async f=>f.text());
   const driver=panelDriver(client);t.after(()=>driver.stop());driver.render();driver.select([file()]);driver.click('保存事项');await until(()=>driver.text().includes('lost create response'));
