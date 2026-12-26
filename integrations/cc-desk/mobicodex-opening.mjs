@@ -14,7 +14,8 @@
 //   was last told six hours ago or more, or when the session's context was compacted. One text for all three, so it
 //   should not name a single reason.
 // - The service sends this connection the events of the session on screen only. A compaction elsewhere shows as
-//   `prompt.compacted` in that session's record, which is true until the session gets its next message.
+//   `prompt.compacted` in that session's record. The next run takes the mark away without a word, so it says nothing
+//   while a run goes on; after one, it means a compaction in that run.
 // - The service refuses a message sent again with the same requestId and another text, so what was added to a
 //   message is kept, also over a restart, and added to it again.
 // - Whether a session then opened the first file of `now` is noted when its tool calls pass by here. That is known
@@ -42,6 +43,8 @@ const trim = (record, limit) => {
 export function createOpenings({ config, state, log = () => {}, now = Date.now }) {
   const projects = new Map(); // sessionId → project path
   const creating = new Map(); // requestId of a session.create → project path
+  const ran = new Map(); // sessionId → its latest run
+  const seen = new Map(); // sessionId → the latest run that was seen to compact, and was dealt with then
   const sending = new Map(); // requestId of a message → what its session has been told once the service takes it
   let kept = null;
 
@@ -99,7 +102,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       const add = (line) => (line ? `${text.trimEnd()}\n\n${line}` : text);
       // "/compact" and the like stay whole; and without a session's project there is no telling what applies to it.
       const entry = isCommand(text) || !projects.has(sessionId) ? null : entryFor(projects.get(sessionId));
-      const next = entry && { id: entry.id, now: digest(entry.now), later: digest(entry.later), at: now(), ...(sessions[sessionId]?.compacted ? { compacted: true } : {}) };
+      const next = entry && { id: entry.id, now: digest(entry.now), later: digest(entry.later), at: now() };
       if (Object.hasOwn(messages, requestId)) {
         if (messages[requestId] && next) sending.set(requestId, { sessionId, told: next });
         return add(messages[requestId]);
@@ -130,11 +133,11 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       const learn = (session) => {
         if (!session?.id || typeof session.projectPath !== "string") return;
         projects.set(session.id, session.projectPath);
+        if (session.activeRun) ran.set(session.id, session.activeRun.id);
         const told = sessions[session.id];
-        const compacted = session.prompt?.compacted === true;
-        if (!told || compacted === (told.compacted === true)) return;
-        if (compacted) told.compacted = told.stale = true;
-        else delete told.compacted;
+        if (!told || told.stale || session.activeRun || session.prompt?.compacted !== true) return;
+        if (seen.has(session.id) && seen.get(session.id) === ran.get(session.id)) return;
+        told.stale = true;
         save();
       };
       switch (message?.type) {
@@ -146,7 +149,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
           learn(message.session);
           break;
         case "session.deleted":
-          projects.delete(message.sessionId);
+          for (const known of [projects, ran, seen]) known.delete(message.sessionId);
           if (sessions[message.sessionId]) { delete sessions[message.sessionId]; save(); }
           break;
         case "response": {
@@ -158,17 +161,18 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
           if (!sent) break;
           sending.delete(message.requestId);
           if (!message.ok) break;
-          if (sent.told.compacted && !sessions[sent.sessionId]?.compacted) delete sent.told.compacted; // cleared meanwhile
           delete sessions[sent.sessionId]; // the newest last: the oldest go first when there are too many
           sessions[sent.sessionId] = sent.told;
           save();
           break;
         }
         case "session.event": {
-          const { sessionId, payload } = message.event ?? {};
+          const { sessionId, runId, payload } = message.event ?? {};
           const told = sessions[sessionId];
           if (!told) break;
           if (payload?.type === "native.compact") {
+            ran.set(sessionId, runId);
+            seen.set(sessionId, runId);
             told.stale = true;
             save();
           } else if ((payload?.type === "tool.requested" || payload?.type === "tool.input") && !told.read && typeof payload.input === "string") {

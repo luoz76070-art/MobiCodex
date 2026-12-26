@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { encodeAsar, packedFiles, readAsar, readEntry, withChanges } from "../integrations/cc-desk/asar.mjs";
-import { attachControl, createConnectionControl, recordTask, RELAYED, socketPathFor, taskWanted } from "../integrations/cc-desk/control.mjs";
+import { attachControl, createConnectionControl, endTasks, recordTask, RELAYED, socketPathFor, taskListed } from "../integrations/cc-desk/control.mjs";
 import { createOpenings } from "../integrations/cc-desk/mobicodex-opening.mjs";
 import { HOOKS, IMPORT_LINE, patchBridge } from "../integrations/cc-desk/patch.mjs";
 
@@ -130,6 +130,10 @@ test("control: live events of a session only the phone drives stay off the windo
   await assert.rejects(control.relay({ type: "run.continue", requestId: randomUUID(), sessionId: A }), { code: "not_connected" });
 });
 
+// As the client writes a task's message.
+const due = (name, prompt = "做事", at = "2026-01-01 09:00") => `[定时任务「${name}」· 计划时间 ${at}]\n\n${prompt}`;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 test("control: a scheduled task goes before the read of its session, and again when refused for now", async () => {
   const shown = [];
   const logs = [];
@@ -141,7 +145,6 @@ test("control: a scheduled task goes before the read of its session, and again w
   // As the bridge does: what the hooks let through goes on.
   const window = (message) => { if (control.fromWindow(message) !== false) sent.push(message); };
   const service = (message) => { control.observe(message); if (!control.consume(message)) shown.push(message); };
-  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const made = (title) => {
     const [requestId, sessionId] = [randomUUID(), randomUUID()];
     window({ type: "session.create", requestId, title, projectPath: "/tmp/x" });
@@ -155,7 +158,7 @@ test("control: a scheduled task goes before the read of its session, and again w
   const task = made("每周审核");
   assert.equal(sent.at(-1).type, "session.create", "the read waits");
   const requestId = randomUUID();
-  window({ type: "message.send", requestId, sessionId: task, text: "[定时任务「每周审核」· 计划时间 …]\n\n做事" });
+  window({ type: "message.send", requestId, sessionId: task, text: due("每周审核") });
   shown.length = 0;
   refused(requestId);
   await pause(30);
@@ -176,11 +179,11 @@ test("control: a scheduled task goes before the read of its session, and again w
 
   // Not for good reasons, not for ever.
   const other = randomUUID();
-  window({ type: "message.send", requestId: other, sessionId: task, text: "[定时任务「每周审核」]" });
+  window({ type: "message.send", requestId: other, sessionId: task, text: due("每周审核", "别的事") });
   refused(other, "other_device");
   assert.equal(shown.at(-1).code, "other_device");
   const late = randomUUID();
-  window({ type: "message.send", requestId: late, sessionId: task, text: "[定时任务「没完没了」· 计划时间 …]\n\n做事" });
+  window({ type: "message.send", requestId: late, sessionId: task, text: due("没完没了") });
   for (let count = sent.length, id = late; became.at(-1)[1] !== "failed"; count = sent.length) {
     refused(id);
     for (let i = 0; i < 50 && sent.length === count && became.at(-1)[1] !== "failed"; i++) await pause(2);
@@ -204,7 +207,7 @@ test("control: a scheduled task goes before the read of its session, and again w
 
   // The connection ends while one is waiting: nothing more on this one, and on with it over the next.
   const closing = randomUUID();
-  window({ type: "message.send", requestId: closing, sessionId: task, text: "[定时任务「每周审核」] 断线" });
+  window({ type: "message.send", requestId: closing, sessionId: task, text: due("每周审核", "断线") });
   refused(closing);
   assert.equal(shown.at(-1).requestId, closing);
   const [count, seen] = [sent.length, shown.length];
@@ -216,7 +219,7 @@ test("control: a scheduled task goes before the read of its session, and again w
   assert.equal(next.sent.length, 0, "not before the new connection can run commands");
   next.control.observe({ type: "tunnel.ready" });
   await pause(90);
-  assert.deepEqual([next.sent.length, next.sent[0].text, next.sent[0].sessionId], [1, "[定时任务「每周审核」] 断线", task]);
+  assert.deepEqual([next.sent.length, next.sent[0].text, next.sent[0].sessionId], [1, due("每周审核", "断线"), task]);
   const taken = { type: "response", requestId: next.sent[0].requestId, ok: true, sessionId: task };
   next.control.observe(taken);
   assert.equal(next.control.consume(taken), true);
@@ -224,89 +227,236 @@ test("control: a scheduled task goes before the read of its session, and again w
   next.control.close();
 });
 
+// A connection of the window's, with the tasks it sends and what becomes of them.
+function taskSetup(options = {}) {
+  const [shown, became] = [[], []];
+  const { control, sent } = fakeConnection({
+    toWindow: (text) => shown.push(JSON.parse(text)),
+    onTask: ({ name, state, code }) => became.push([name, state, ...(code ? [code] : [])]),
+    ...options,
+    pace: { again: 5, slowest: 1000, patience: 5000, idle: 5, settle: 5, silent: 5000, ...options.pace },
+  });
+  const window = (message) => { if (control.fromWindow(message) !== false) sent.push(message); return message.requestId; };
+  const service = (message) => { control.observe(message); if (!control.consume(message)) shown.push(message); };
+  return {
+    control, sent, shown, became, window, service,
+    run: (sessionId, text) => window({ type: "message.send", requestId: randomUUID(), sessionId, text }),
+    made: (projectPath, title = "任务") => {
+      const [requestId, sessionId] = [randomUUID(), randomUUID()];
+      window({ type: "session.create", requestId, title, projectPath });
+      service({ type: "response", requestId, ok: true, sessionId });
+      return sessionId;
+    },
+    refuse: (code = "capacity", requestId = sent.at(-1).requestId) => service({ type: "response", requestId, ok: false, code }),
+    accept: (requestId = sent.at(-1).requestId) => service({ type: "response", requestId, ok: true }),
+    messages: () => sent.filter((message) => message.type === "message.send"),
+  };
+}
+
 test("control: a waiting task that is switched off is dropped, and one run again by hand goes out once", async () => {
-  const shown = [];
-  const became = [];
-  let on = true;
-  const { control, sent } = fakeConnection({ toWindow: (text) => shown.push(JSON.parse(text)), wanted: () => on, onTask: (task) => became.push(task.state), pace: { again: 5, slowest: 1000, patience: 5000, idle: 5000, settle: 5 } });
+  let state = "on";
+  const { control, sent, shown, became, run, refuse } = taskSetup({ listed: () => state });
   control.observe({ type: "ready", adapter: "claude-code" });
   const sessionId = randomUUID();
-  const run = (text) => {
-    const message = { type: "message.send", requestId: randomUUID(), sessionId, text };
-    if (control.fromWindow(message) !== false) sent.push(message);
-    return message.requestId;
-  };
-  const refuse = () => control.observe({ type: "response", requestId: sent.at(-1).requestId, ok: false, code: "capacity" });
-  run("[定时任务「甲」· 计划时间 1]\n\n做事");
+  run(sessionId, due("甲", "做事", "2026-01-01 09:00"));
   refuse(); // the next attempt is half a second away
-  const again = run("[定时任务「甲」· 计划时间 2]\n\n做事");
-  assert.deepEqual([sent.length, sent[1].text.includes("计划时间 1"), shown.at(-1).requestId, shown.at(-1).ok], [2, true, again, true]);
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  const again = run(sessionId, due("甲", "做事", "2026-01-01 09:01"));
+  assert.deepEqual([sent.length, sent[1].text.includes("09:00"), shown.at(-1).requestId, shown.at(-1).ok], [2, true, again, true]);
+  await pause(600);
   assert.equal(sent.length, 2, "the attempt that was planned is not made as well");
+  const third = run(sessionId, due("甲", "做事", "2026-01-01 09:02"));
+  assert.deepEqual([sent.length, shown.at(-1).requestId], [2, third], "nor is it sent twice while an attempt is on its way");
   refuse();
-  run("[定时任务「乙」· 计划时间 2]\n\n别的事");
+  run(sessionId, due("乙", "别的事"));
   assert.equal(sent.length, 3, "another task is another message");
-  on = false;
+  state = "off";
   refuse();
-  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await pause(1100);
   assert.equal(sent.length, 3);
-  assert.deepEqual(became, ["waiting", "waiting", "stopped", "stopped"]);
+  assert.deepEqual(became, [["甲", "waiting", "capacity"], ["乙", "waiting", "capacity"], ["乙", "stopped"], ["甲", "stopped"]]);
+  // Run by hand although it is switched off: it was off when it was sent, so nothing changed.
+  run(sessionId, due("丙"));
+  refuse();
+  await pause(600);
+  assert.deepEqual([sent.length, sent.at(-1).text], [5, due("丙")]);
+  state = "gone";
+  refuse();
+  await pause(1100);
+  assert.deepEqual([sent.length, became.at(-1)], [5, ["丙", "stopped"]], "deleted meanwhile");
   control.close();
 });
 
-test("control: a task's message lost with the connection goes again only if it never arrived", async () => {
-  const pace = { again: 5, slowest: 10, patience: 5000, idle: 5, settle: 5 };
-  for (const [what, change, times, state] of [
-    ["as it was", {}, 1, null],
-    ["changed since", { updatedAt: "2026-01-02T00:00:00Z" }, 0, "sent"],
-    ["running", { activeRun: { id: randomUUID(), status: "running" } }, 0, "sent"],
-    ["gone", null, 0, "unknown"],
-  ]) {
-    const carried = [];
-    const became = [];
-    const session = { id: randomUUID(), projectPath: "/x", updatedAt: "2026-01-01T00:00:00Z", activeRun: null };
-    const first = fakeConnection({ carried, pace });
-    first.control.observe({ type: "ready", adapter: "claude-code", sessions: [session] });
-    first.control.fromWindow({ type: "message.send", requestId: randomUUID(), sessionId: session.id, text: "[定时任务「甲」· 计划时间 1]\n\n做事" });
-    first.control.close();
-    const next = fakeConnection({ carried, pace, onTask: (task) => became.push(task.state) });
-    next.control.observe({ type: "ready", adapter: "claude-code", sessions: change ? [{ ...session, ...change }] : [] });
-    next.control.observe({ type: "tunnel.ready" });
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    assert.deepEqual([next.sent.length, became[0] ?? null], [times, state], what);
-    next.control.close();
-  }
-  // Away for longer than a task is tried for: said, not silent.
-  const became = [];
-  const late = fakeConnection({ carried: [{ name: "甲", until: Date.now() - 1, message: { sessionId: randomUUID() } }], pace, onTask: (task) => became.push([task.state, task.code]) });
-  late.control.observe({ type: "tunnel.ready" });
-  assert.deepEqual([late.sent.length, became], [0, [["failed", "not_connected"]]]);
+test("control: a task whose text was changed and that is run again goes out with the new text only", async () => {
+  let prompts = ["旧"];
+  const { control, sent, became, run, refuse, accept } = taskSetup({ listed: ({ prompt }, exact) => (prompts.includes(prompt) || !exact ? "on" : "gone") });
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = randomUUID();
+  run(sessionId, due("甲", "旧"));
+  refuse();
+  prompts = ["新"];
+  run(sessionId, due("甲", "新"));
+  assert.deepEqual([sent.length, sent.at(-1).text, became.at(-1)], [2, due("甲", "新"), ["甲", "stopped"]]);
+  // The one with the old text is on its way when the new one goes out: it is not tried again.
+  prompts = ["更新"];
+  const old = sent.at(-1).requestId;
+  const latest = run(sessionId, due("甲", "更新"));
+  refuse("capacity", old);
+  await pause(600);
+  assert.equal(sent.length, 3);
+  accept(latest);
+  // Two tasks can share a name and be in the list both.
+  prompts = ["一", "二"];
+  run(sessionId, due("同名", "一"));
+  refuse();
+  run(sessionId, due("同名", "二"));
+  refuse();
+  await pause(1100);
+  assert.deepEqual(sent.slice(-2).map((message) => message.text), [due("同名", "一"), due("同名", "二")]);
+  control.close();
 });
 
-test("control: whether a task is still wanted, and the record of tasks", () => {
+test("control: the same task for two projects is two tasks, and for one project one", async () => {
+  const carried = [];
+  const first = taskSetup({ carried });
+  first.control.observe({ type: "ready", adapter: "claude-code" });
+  const [a, b, again] = ["/a", "/b", "/a"].map((path) => first.made(path));
+  first.run(a, due("巡检"));
+  first.refuse();
+  first.run(b, due("巡检"));
+  first.refuse();
+  assert.equal(first.messages().length, 2);
+  first.run(again, due("巡检")); // a new session each time it is run
+  assert.deepEqual([first.messages().length, first.messages().at(-1).sessionId], [3, a]);
+  first.control.close();
+  // Also over a reconnection, while the task has not gone out yet.
+  assert.equal(carried.length, 2);
+  const next = taskSetup({ carried, pace: { idle: 60 } });
+  next.control.observe({ type: "ready", adapter: "claude-code" });
+  next.run(next.made("/a"), due("巡检"));
+  assert.deepEqual([next.messages().length, next.shown.at(-1).ok, carried.length], [0, true, 2]);
+  next.control.observe({ type: "tunnel.ready" });
+  next.run(next.made("/b"), due("巡检"));
+  assert.deepEqual(next.messages().map((message) => message.sessionId), [b], "tried at once");
+  await pause(90);
+  assert.deepEqual(next.messages().map((message) => message.sessionId), [b, a]);
+  next.control.close();
+});
+
+test("control: only the client's own message is a task's", () => {
+  const { control, sent, shown, became, run, refuse } = taskSetup();
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = randomUUID();
+  for (const text of ["[定时任务「每周审核」· 计划时间 …]\n\n这条为什么没发出去？", "[定时任务「每周审核」] 看一下", "[定时任务「", ` ${due("甲")}`, due("甲").replace("\n\n", "\n")]) {
+    const requestId = run(sessionId, text);
+    assert.equal(sent.at(-1).requestId, requestId);
+    refuse();
+    assert.deepEqual([shown.at(-1).requestId, shown.at(-1).ok], [requestId, false], text);
+  }
+  assert.deepEqual(became, []);
+  control.close();
+});
+
+test("control: a task's message lost with the connection goes again as the same message", async () => {
+  // The service of a computer that sees only its own sessions greets a new connection with an empty list.
+  for (const sessions of [[], undefined]) {
+    const carried = [];
+    const first = taskSetup({ carried });
+    first.control.observe({ type: "ready", adapter: "claude-code" });
+    const sessionId = randomUUID();
+    const requestId = first.run(sessionId, due("甲"));
+    first.control.close();
+    assert.deepEqual(first.became, [["甲", "waiting", "not_connected"]]);
+    const next = taskSetup({ carried });
+    next.control.observe({ type: "ready", adapter: "claude-code", sessions });
+    next.control.observe({ type: "tunnel.ready" });
+    await pause(40);
+    assert.deepEqual(next.sent.map((message) => [message.requestId, message.sessionId, message.text]), [[requestId, sessionId, due("甲")]]);
+    next.accept();
+    assert.deepEqual([next.became, next.shown], [[["甲", "sent"]], []], "the new window did not ask for it");
+    next.control.close();
+    assert.equal(carried.length, 0);
+  }
+  // Refused in a way that shows that it had not arrived: on as usual. In a way that does not: once more as the same
+  // message, which takes another connection.
+  const carried = [];
+  const first = taskSetup({ carried });
+  first.control.observe({ type: "ready", adapter: "claude-code" });
+  const requestId = first.run(randomUUID(), due("甲"));
+  first.control.close();
+  const second = taskSetup({ carried });
+  second.control.observe({ type: "tunnel.ready" });
+  await pause(20);
+  second.refuse("service_upgrading");
+  await pause(600);
+  assert.deepEqual([second.sent.length, carried.length], [1, 1]);
+  second.control.close();
+  const third = taskSetup({ carried });
+  third.control.observe({ type: "tunnel.ready" });
+  await pause(20);
+  assert.equal(third.sent[0].requestId, requestId);
+  third.refuse("capacity");
+  await pause(600);
+  assert.notEqual(third.sent[1].requestId, requestId, "one connection has one answer for each requestId");
+  third.refuse("service_upgrading"); // nothing unsure about this one
+  await pause(1100);
+  assert.equal(third.sent.length, 3);
+  // Lost again, this time an attempt with an id of its own.
+  third.control.close();
+  assert.equal(carried[0].underway, third.sent[2].requestId);
+  // Away for longer than a task is tried for: said, not silent.
+  carried[0].until = Date.now() - 1;
+  const late = taskSetup({ carried });
+  late.control.observe({ type: "tunnel.ready" });
+  assert.deepEqual([late.sent.length, late.became, carried.length], [0, [["甲", "failed", "not_connected"]], 0]);
+});
+
+test("control: without any answer the window is told before it gives up, and the task is noted", async () => {
+  const { control, shown, became, run, accept } = taskSetup({ pace: { silent: 20 } });
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const requestId = run(randomUUID(), due("甲"));
+  await pause(50);
+  assert.deepEqual([shown.map((message) => [message.requestId, message.ok]), became], [[[requestId, true]], [["甲", "waiting", "no_answer"]]]);
+  accept();
+  assert.deepEqual([shown.length, became.at(-1)], [1, ["甲", "sent"]]);
+  const quick = run(randomUUID(), due("乙"));
+  accept(quick);
+  await pause(50);
+  assert.deepEqual([shown.length, became.length], [2, 2], "nothing to say about one that is answered in time");
+  control.close();
+});
+
+test("control: how the client lists a task, and the record of tasks", () => {
   const file = join(scratch, "schedules.json");
   const task = { name: "每周审核", prompt: "做事" };
   const write = (tasks) => writeFileSync(file, `\uFEFF${JSON.stringify({ tasks })}`);
   const weekly = { type: "weekly", days: [7], time: "20:40" };
-  assert.equal(taskWanted(join(scratch, "nothing.json"), task), true);
-  for (const [tasks, wanted] of [
-    [[{ ...task, enabled: true, schedule: weekly }], true],
-    [[{ ...task, enabled: false, schedule: weekly }], false],
-    [[], false],
-    [[{ ...task, prompt: "改过的事", schedule: weekly }], true],
-    [[{ ...task, prompt: "另一件", schedule: { type: "once", at: "2026-01-01T09:00" } }], false],
-    [[{ ...task, prompt: " 做事\n", schedule: { type: "once", at: "2026-01-01T09:00" } }], true],
-    ["broken", true],
+  const once = { type: "once", at: "2026-01-01T09:00" };
+  assert.equal(taskListed(join(scratch, "nothing.json"), task), "unknown");
+  for (const [tasks, state, exact = state] of [
+    [[{ ...task, enabled: true, schedule: weekly }], "on"],
+    [[{ ...task, enabled: false, schedule: weekly }], "off"],
+    [[], "gone"],
+    [[{ ...task, prompt: "改过的事", schedule: weekly }], "on", "gone"],
+    [[{ ...task, name: "改过的名字", schedule: weekly }], "on", "gone"],
+    [[{ ...task, enabled: false, schedule: weekly }, { ...task, name: "同样的事", schedule: weekly }], "off"],
+    [[{ ...task, enabled: false, schedule: weekly }, { ...task, prompt: "另一件", schedule: weekly }], "off"],
+    [[{ ...task, prompt: "另一件", schedule: once }], "gone"],
+    [[{ ...task, prompt: " 做事\n", schedule: once }], "on"],
+    ["broken", "unknown"],
   ]) {
     write(tasks);
-    assert.equal(taskWanted(file, task), wanted, JSON.stringify(tasks));
+    assert.deepEqual([taskListed(file, task), taskListed(file, task, true)], [state, exact], JSON.stringify(tasks));
   }
   const record = join(scratch, "one.tasks.json");
-  recordTask(record, { name: "a", since: 1, state: "waiting", tries: 1 }, 5);
+  const read = () => JSON.parse(readFileSync(record, "utf8")).tasks;
+  endTasks(record); // nothing there yet
+  recordTask(record, { name: "a", since: 1, state: "waiting", code: "capacity", tries: 1 }, 5);
+  recordTask(record, { name: "b", since: 2, state: "sent", tries: 3 }, 6);
+  endTasks(record, 9); // the client was quit
+  assert.deepEqual(read(), [{ name: "a", since: 1, state: "failed", code: "quit", tries: 1, at: 9 }, { name: "b", since: 2, state: "sent", tries: 3, at: 6 }]);
   recordTask(record, { name: "a", since: 1, state: "sent", tries: 3 }, 6);
   for (let i = 0; i < 40; i++) recordTask(record, { name: "b", since: i, state: "failed", tries: 9 }, 7);
-  const { tasks } = JSON.parse(readFileSync(record, "utf8"));
-  assert.deepEqual([tasks.length, tasks.at(-1).since], [30, 39]);
+  assert.deepEqual([read().length, read().at(-1).since], [30, 39]);
 });
 
 test("control: a scheduled task sent again keeps its opening line", async () => {
@@ -315,11 +465,11 @@ test("control: a scheduled task sent again keeps its opening line", async () => 
   const { control, sent } = fakeConnection({ openings: open(), pace: { again: 1, slowest: 2, patience: 1000, idle: 50, settle: 5 } });
   control.observe({ type: "ready", adapter: "claude-code", sessions: [site] });
   const requestId = randomUUID();
-  const message = { type: "message.send", requestId, sessionId: site.id, text: "[定时任务「x」]\n\n做事" };
+  const message = { type: "message.send", requestId, sessionId: site.id, text: due("x") };
   control.fromWindow(message);
   control.observe({ type: "response", requestId, ok: false, code: "native_busy" });
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(sent[0].text, "[定时任务「x」]\n\n做事\n\nRead the rules and site.");
+  assert.equal(sent[0].text, `${due("x")}\n\nRead the rules and site.`);
   control.observe({ type: "response", requestId: sent[0].requestId, ok: true, sessionId: site.id });
   assert.equal(saved().sessions[site.id].id, "site");
   const next = { type: "message.send", requestId: randomUUID(), sessionId: site.id, text: "再来" };
@@ -409,25 +559,56 @@ test("opening: told again when the rules change, when the project moved on for a
 });
 
 test("opening: a compaction out of sight shows in the session's record", () => {
-  const { open, saved } = openingSetup("away");
+  const { open } = openingSetup("away");
   let openings = open();
   const site = session("/work/site");
-  const record = (compacted) => ({ type: "session.updated", session: { ...site, ...(compacted === undefined ? {} : { prompt: { projectPath: site.projectPath, compacted } }) } });
+  // The service sends a session's record when a run begins and when it ends. The mark is taken away in between,
+  // without a word.
+  const record = (compacted, activeRun = null) => ({ ...site, activeRun, prompt: { projectPath: site.projectPath, compacted } });
+  const update = (...of) => openings.observe({ type: "session.updated", session: record(...of) });
+  const run = (compacts, mark = false) => {
+    const active = { id: randomUUID(), status: "running" };
+    update(mark, active);
+    update(compacts);
+  };
+  const again = "hello\n\nSite changed; read again.";
   openings.observe({ type: "ready", sessions: [site] });
   sendTo(openings, site);
-  openings.observe(record(undefined));
+  run(false);
   assert.equal(sendTo(openings, site), "hello");
-  openings.observe(record(true));
-  openings.observe(record(true));
-  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
-  openings.observe(record(true));
-  openings = open(); // a restart in between, with the flag still up
-  openings.observe({ ...record(true), type: "ready", session: undefined, sessions: [record(true).session] });
+  run(true);
+  update(true);
+  assert.equal(sendTo(openings, site), again);
+  run(false, true);
   assert.equal(sendTo(openings, site), "hello", "once for each compaction");
-  openings.observe(record(undefined));
-  assert.equal(saved().sessions[site.id].compacted, undefined);
-  openings.observe(record(true));
-  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.");
+  run(true, true);
+  assert.equal(sendTo(openings, site), again, "every run can have one");
+  run(true, true);
+  assert.equal(sendTo(openings, site), again);
+  update(true, { id: randomUUID(), status: "running" });
+  assert.equal(sendTo(openings, site), "hello", "a mark on a session at work may be the one before");
+  update(true);
+  openings = open(); // a restart in between
+  openings.observe({ type: "ready", sessions: [record(true)] });
+  assert.equal(sendTo(openings, site), again);
+});
+
+test("opening: a compaction on screen is told of once", () => {
+  const openings = openingSetup("on-screen").open();
+  const site = session("/work/site");
+  const active = { id: randomUUID(), status: "running" };
+  const update = (compacted, activeRun = null) => openings.observe({ type: "session.updated", session: { ...site, activeRun, prompt: { projectPath: site.projectPath, compacted } } });
+  openings.observe({ type: "ready", sessions: [site] });
+  sendTo(openings, site);
+  update(false, active);
+  openings.observe({ type: "session.event", event: { sessionId: site.id, runId: active.id, payload: { type: "native.compact" } } });
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.", "typed while the run goes on");
+  update(true);
+  assert.equal(sendTo(openings, site), "hello");
+  const next = { id: randomUUID(), status: "running" };
+  update(true, next);
+  update(true);
+  assert.equal(sendTo(openings, site), "hello\n\nSite changed; read again.", "the next run is another matter");
 });
 
 test("opening: a message sent again is the same message", () => {
