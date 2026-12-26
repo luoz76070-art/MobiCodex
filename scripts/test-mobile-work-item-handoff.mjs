@@ -157,7 +157,7 @@ test('删除 lists everything first, keeps the note unless asked, and stays open
   assert.equal(d.calls.some(c=>c[0]==='POST'),false);
   await d.click('删除');assert.match(d.text(),/对话没删掉/);assert.equal(d.deleted(),0);
   refuse=false;d.find(n=>n.type==='input').props.onChange({target:{checked:true}});await d.click('删除');
-  assert.deepEqual(d.calls.filter(c=>c[0]==='POST').map(c=>c[2]),[{note:false},{note:true}]);assert.equal(d.deleted(),1);
+  assert.deepEqual(d.calls.filter(c=>c[0]==='POST').map(c=>c[2]),[{note:false,sessions:1},{note:true,sessions:1}]);assert.equal(d.deleted(),1);
 });
 test('an answer lost on the way counts as deleted when the card is gone',async t=>{
   const d=await discussion({'/discuss/delete':()=>{throw Object.assign(new Error('HTTP 404'),{status:404});}});t.after(()=>d.stop());

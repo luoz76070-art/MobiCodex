@@ -693,3 +693,16 @@ test('ending a session: its run is stopped over the window first, and deleting w
   await assert.rejects(instance.endSession(other, { remove: true }), { code: 'CCDESK_OTHER_DEVICE' }); await assert.rejects(instance.endSession(stuck, { remove: true }), { code: 'CCDESK_RUN_ACTIVE' });
   assert.deepEqual([...fake.sessions.keys()], [other, stuck]);
 });
+
+test('a session opened while another is being stopped does not take the connection that waits for the end', async t => {
+  const fake = await service(), busy = fake.session(randomUUID(), 'busy', MAC, { activeRun: { id: randomUUID(), status: 'running', connectionId: 'synthetic' } }), other = fake.session(randomUUID(), 'other', MAC);
+  let asked; const cancel = new Promise(resolve => { asked = resolve; });
+  // The answer comes late, after the other session was opened and the run has ended.
+  const control = await controlSocket(fake.url, { answer: command => { asked(); return null; } });
+  const instance = adapter(fake, control, {}, { endMs: 500 }), relay = instance.control.relay.bind(instance.control);
+  instance.control.relay = async command => { void relay(command).catch(() => {}); await cancel; await sleep(150); return { ok: true, sessionId: command.sessionId }; };
+  t.after(async () => { await instance.stop(); await control.close(); await fake.close(); });
+  const ending = instance.endSession(busy, { remove: true }); await cancel;
+  const watched = await watcher(instance, other); fake.update(busy, { activeRun: null });
+  assert.equal(await ending, 'ended'); assert.ok(!fake.sessions.has(busy)); assert.equal(watched.disconnected(), false);
+});

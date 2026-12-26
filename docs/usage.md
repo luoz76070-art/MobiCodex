@@ -320,7 +320,7 @@ dist-apk\mobile-codex-debug.apk
 手机上还有「不做了」和「删除」（网关在事项接口的 `discuss` 里带 `manage: true` 时才显示）：
 
 - **不做了**：`POST /api/work-items/<uid>/discuss/stop`。网关退回事项、停下会话里正在跑的，再写一个带 `"action":"stop"` 的请求文件。会话没停下时返回 `stopped: false`，手机会说明。
-- **删除**：先用 `GET /api/work-items/<uid>/discuss` 列出会删什么，用户确认后 `POST …/discuss/delete`，内容是 `{"note": true 或 false}`。网关先删会话，删不掉就停在这里，别的都不动；然后写 `"action":"delete"` 的请求文件，最后移除事项。本机文件由你的程序处理。目前只有 CC Desk 的会话能这样停和删。
+- **删除**：先用 `GET /api/work-items/<uid>/discuss` 列出会删什么，用户确认后 `POST …/discuss/delete`，内容是 `{"note": true 或 false, "sessions": 列出来的对话数}`，这时对话比列出来的多就不删。网关先删会话，删不掉就停在这里，别的都不动；然后写 `"action":"delete"` 的请求文件，最后移除事项。本机文件由你的程序处理。目前只有 CC Desk 的会话能这样停和删。
 
 会删什么由你的程序写在请求目录的 `about/<事项 uid>.json`：`{"schemaVersion":1,"sessions":["ccdesk/<会话 ID>"],"folders":["/会话所在目录"],"removes":["会删的，给人看的一句话"],"keeps":["不会动的"],"note":"分享的笔记名，或 null"}`。`folders` 用来找到刚开、还没报到的会话。文件读不懂时网关不删任何东西。
 

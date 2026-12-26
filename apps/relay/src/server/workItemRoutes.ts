@@ -186,8 +186,10 @@ export function createWorkItemRoutes(context: { discuss?: { dir: string; onSessi
           if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
           const { uid: id } = z.object({ uid: uuid }).parse(request.params);
           const { item } = (await store()).get(id);
-          const { removes, keeps, note, sessions } = await discussionAbout(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_unreadable', 503); });
-          return { sessions: new Set([...sessions, ...item.codeRefs.map(ref => discussionSession([ref])).filter(value => value !== null).map(value => `${value.agentId}/${value.sessionId}`)]).size, removes, keeps, note };
+          const about = await discussionAbout(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_unreadable', 503); });
+          // Counted exactly as deleting finds them: a deleted session is gone for good, so none may go unsaid.
+          const sessions = await discussionSessions(id, item.codeRefs, about).catch(() => { throw workItemError('work_item_discuss_sessions_unknown', 409); });
+          return { sessions: sessions.length, removes: about.removes, keeps: about.keeps, note: about.note };
         });
         // The card is taken back first: whatever else fails, the session finds that out the next time it looks.
         routes.post('/api/work-items/:uid/discuss/stop', { bodyLimit: 1024 }, async request => {
@@ -213,13 +215,15 @@ export function createWorkItemRoutes(context: { discuss?: { dir: string; onSessi
         // Sessions go first, because only they can refuse; the card goes last, so that until then all of it can be asked again.
         routes.post('/api/work-items/:uid/discuss/delete', { bodyLimit: 1024 }, async request => {
           if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
-          const { note } = z.object({ note: z.boolean() }).strict().parse(request.body);
+          const { note, sessions: confirmed } = z.object({ note: z.boolean(), sessions: z.number().int().nonnegative() }).strict().parse(request.body);
           const { uid: id } = z.object({ uid: uuid }).parse(request.params), opened = await store();
           guard(request)();
           const { item } = opened.get(id);
           assertRemovable(item);
           const about = await discussionAbout(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_unreadable', 503); });
-          try { for (const session of await discussionSessions(id, item.codeRefs, about)) await endSession(session, true); }
+          const sessions = await discussionSessions(id, item.codeRefs, about).catch(() => { throw workItemError('work_item_discuss_sessions_unknown', 409); });
+          if (sessions.length > confirmed) throw workItemError('work_item_discuss_changed', 409);
+          try { for (const session of sessions) await endSession(session, true); }
           catch { throw workItemError('work_item_discuss_session_failed', 409); }
           asked.delete(id);
           await requestDiscussion(context.discuss.dir, id, { action: 'delete', note }).catch(() => { throw workItemError('work_item_discuss_failed', 503); });

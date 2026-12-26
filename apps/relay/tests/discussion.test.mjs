@@ -16,7 +16,7 @@ async function fixture(t, { enabled = true, directory = 'discuss' } = {}) {
     services: { store: { close() {} }, live: { stop: async () => {} }, liveTurns: { stop: async () => {} },
       desktopControl: { stop: async () => {}, messageQueue: { stop: async () => {}, revoke: async () => {} } },
       agentGateway: { stop: async () => {}, sessions: agentId => ({ watchSession: async sessionId => { watched.push(`${agentId}/${sessionId}`); return () => {}; },
-        listSessions: async () => ({ sessions: agent.listed, cursor: null }),
+        listSessions: async () => { if (!agent.listed) throw new Error('CCDESK_DISCONNECTED'); return { sessions: agent.listed, cursor: null }; },
         ...(agentId === 'ccdesk' ? { endSession: async (id, { remove }) => { if (agent.fail) throw agent.fail; ended.push([id, remove]); return 'ended'; } } : {}) }) } } });
   t.after(async () => { app.server.closeAllConnections(); await app.close(); await fs.rm(root, { recursive: true, force: true }); });
   const request = (method, url, payload, token = 'admin-fixture') => app.inject({ method, url, ...(payload !== undefined ? { payload } : {}), headers: { authorization: `Bearer ${token}` } });
@@ -137,15 +137,20 @@ test('discussion: deleting says what goes, deletes sessions first and the card l
   const seen = (await request('GET', `/api/work-items/${uid}/discuss`, undefined, device.token)).json();
   assert.deepEqual(seen, { sessions: 1, removes: ['讨论记录'], keeps: ['改了某项目'], note: '「某篇」' });
   assert.equal((await act('discuss/delete', {})).statusCode, 400);
+  // One that has not reported yet is counted as well, and nobody deletes more than was shown.
+  const quiet = randomUUID(); await about(dir, uid, { sessions: [`ccdesk/${session}`], folders: ['/d/one'] }); agent.listed = [{ id: quiet, directory: '/d/one' }];
+  assert.equal((await request('GET', `/api/work-items/${uid}/discuss`)).json().sessions, 2);
+  const more = await act('discuss/delete', { note: false, sessions: 1 }); assert.deepEqual([more.statusCode, more.json().error], [409, 'work_item_discuss_changed']); assert.deepEqual(ended, []);
+  agent.listed = null; assert.equal((await request('GET', `/api/work-items/${uid}/discuss`)).json().error, 'work_item_discuss_sessions_unknown'); agent.listed = [];
   agent.fail = new Error('CCDESK_RUN_ACTIVE');
-  const refused = await act('discuss/delete', { note: true });
+  const refused = await act('discuss/delete', { note: true, sessions: 1 });
   assert.equal(refused.statusCode, 409); assert.deepEqual(refused.json(), { error: 'work_item_discuss_session_failed' });
   assert.equal((await read()).item.state, 'in_progress'); assert.deepEqual((await requests()).filter(name => name !== 'about'), []);
   agent.fail = null;
-  const done = await act('discuss/delete', { note: true });
+  const done = await act('discuss/delete', { note: true, sessions: 1 });
   assert.equal(done.statusCode, 200, done.body); assert.equal(done.json().deleted, true); assert.deepEqual(ended, [[session, true]]);
   const left = JSON.parse(await fs.readFile(path.join(dir, `${uid}.json`), 'utf8')); assert.equal(left.action, 'delete'); assert.equal(left.note, true);
-  assert.equal((await request('GET', `/api/work-items/${uid}`)).statusCode, 404); assert.equal((await act('discuss/delete', { note: false })).statusCode, 404);
+  assert.equal((await request('GET', `/api/work-items/${uid}`)).statusCode, 404); assert.equal((await act('discuss/delete', { note: false, sessions: 1 })).statusCode, 404);
   // Nothing in the file is new to a gateway of an earlier version, which refuses the whole file over a mark it does not expect.
   const saved = JSON.parse(await fs.readFile(path.join(root, '.mobile-codex', 'work-items.json'), 'utf8')); assert.deepEqual(saved.entries, []); assert.ok(saved.storeRevision > 0);
   assert.equal((await (await WorkItemStore.open(root)).list()).items.length, 0);
@@ -154,7 +159,7 @@ test('discussion: deleting says what goes, deletes sessions first and the card l
 test('discussion: an unreadable record deletes nothing; a card an agent works from can be neither stopped nor deleted; strangers get 401', async t => {
   const { root, dir, uid, read, act, app, ended } = await fixture(t);
   await fs.mkdir(path.join(dir, 'about'), { recursive: true }); await fs.writeFile(path.join(dir, 'about', `${uid}.json`), '{"schemaVersion":1,"folders":["relative"]}');
-  const refused = await act('discuss/delete', { note: false }); assert.equal(refused.statusCode, 503); assert.deepEqual(refused.json(), { error: 'work_item_discuss_unreadable' });
+  const refused = await act('discuss/delete', { note: false, sessions: 1 }); assert.equal(refused.statusCode, 503); assert.deepEqual(refused.json(), { error: 'work_item_discuss_unreadable' });
   assert.equal((await read()).item.state, 'todo'); assert.deepEqual(ended, []);
   for (const route of ['stop', 'delete']) assert.equal((await app.inject({ method: 'POST', url: `/api/work-items/${uid}/discuss/${route}`, payload: { note: false } })).statusCode, 401);
   const copy = await fs.mkdtemp(path.join(os.tmpdir(), 'discussion-store-')); t.after(() => fs.rm(copy, { recursive: true, force: true }));

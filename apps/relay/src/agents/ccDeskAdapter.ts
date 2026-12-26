@@ -150,7 +150,12 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
    */
   async endSession(id: string, { remove }: { remove: boolean }): Promise<"ended" | "missing"> {
     if (!this.validSessionId(id)) throw agentError("CCDESK_INPUT_INVALID", 400);
-    const directory = await this.openDirectory();
+    const directory = await this.openDirectory(), hold = () => {};
+    // Held from here on: a session opened meanwhile would otherwise take this connection over, and with it the news of the end.
+    directory.changed.add(hold);
+    try { return await this.endOver(directory, id, remove); } finally { directory.changed.delete(hold); }
+  }
+  private async endOver(directory: Directory, id: string, remove: boolean): Promise<"ended" | "missing"> {
     const known = () => directory.sessions.get(id);
     // The list of a reader that cannot say which computer it is may leave out sessions that are there.
     if (!known()) { if (!directory.connection.device) throw agentError("CCDESK_CONTROL_UNAVAILABLE", 409); return "missing"; }

@@ -48,7 +48,7 @@ export function ItemDiscussion({ item, send, disabled, edited, onItem, onOpenTar
   }
   const openDelete = () => void act(async () => { setWithNote(false); setContents(await send<DiscussionContents>(`${route}/discuss`)); });
   const remove = () => void act(async () => {
-    try { await send(`${route}/discuss/delete`, 'POST', { note: withNote }); }
+    try { await send(`${route}/discuss/delete`, 'POST', { note: withNote, sessions: contents?.sessions ?? 0 }); }
     catch (e) { if (![404, 410].includes((e as { status?: number }).status ?? 0)) throw e; } // the answer to an earlier tap was lost
     setContents(null); onDeleted();
   });

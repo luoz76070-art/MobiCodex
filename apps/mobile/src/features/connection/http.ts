@@ -124,6 +124,8 @@ const handoffErrors: Record<string, string> = {
   work_item_discuss_unavailable: '这台电脑没有装讨论程序。',
   work_item_discuss_failed: '电脑没能记下这次请求，请再试一次。',
   work_item_discuss_session_failed: '对话没删掉，所以别的也都没删。可能它正忙着停下来，过半分钟再试；还不行就看看电脑上的 CC Desk 开着没有。',
+  work_item_discuss_sessions_unknown: '现在问不到 CC Desk 里有哪些对话，先没有删。看看电脑上的 CC Desk 开着没有，再试一次。',
+  work_item_discuss_changed: '刚才又多了一个对话，先没有删。请关掉重新点「删除」，看过再确认。',
   work_item_discuss_unreadable: '电脑上这次讨论的记录读不出来，先没有删。',
   work_item_delete_forbidden: '这张卡正交给 Agent 处理，现在不能停也不能删。',
   work_item_asset_unavailable: '附件已损坏或不可用，尚未发送，请检查电脑上的原文件。',
