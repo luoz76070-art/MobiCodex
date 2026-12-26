@@ -56,6 +56,7 @@ test("bridge hooks: each anchor is used once and nothing else changes", () => {
     .replace(/\n\t\tconst mobicodex = mobicodexAttachControl\(\{[\s\S]*?\n\t\t\}\);/, "")
     .replace("\n\t\t\t\tif (mobicodex.fromWindow(message) === false) return;", "")
     .replace("mobicodex.observe(message);\n\t\t\t", "")
+    .replace("\n\t\t\tmobicodex.ending();", "")
     .replace("} else if (mobicodex.consume(message)) {} else if", "} else if");
   assert.equal(stripped, bridge);
   assert.throws(() => patchBridge(patched), /patched already/);
@@ -448,7 +449,23 @@ test("control: a task's message lost with the connection goes again as the same 
   carried[0].until = Date.now() - 1;
   const late = taskSetup({ carried });
   late.control.observe({ type: "tunnel.ready" });
-  assert.deepEqual([late.sent.length, late.became, carried.length], [0, [["甲", "failed", "not_connected"]], 0]);
+  assert.deepEqual([late.sent.length, late.became, carried.length], [0, [["甲", "unknown", "not_connected"]], 0], "it may have arrived");
+  late.control.close();
+  // The window looks at a terminal it opened there: that, too, is refused before the service looks at the requestId.
+  const kept = [];
+  const lost = taskSetup({ carried: kept });
+  lost.control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = randomUUID();
+  lost.run(sessionId, due("丁"));
+  lost.control.close();
+  const back = taskSetup({ carried: kept });
+  back.window({ type: "terminal.open", requestId: randomUUID(), sessionId });
+  back.control.observe({ type: "tunnel.ready" });
+  await pause(20);
+  back.refuse("native_busy");
+  await pause(600);
+  assert.deepEqual([back.messages().length, kept.length], [1, 1]);
+  back.control.close();
 });
 
 test("control: the window's read of a session does not get in the way of a message sent again there", async () => {
@@ -493,6 +510,23 @@ test("control: a waiting task keeps out of a run that is going on in its session
   await pause(1200);
   assert.deepEqual([sent.length, became.at(-1)], [2, ["甲", "failed", "run_active"]]);
   control.close();
+  // One that was on its way may be the run itself. It asks when that is over, as the same message.
+  const carried = [];
+  const first = taskSetup({ carried });
+  first.control.observe({ type: "ready", adapter: "claude-code" });
+  const requestId = first.run(id, due("乙"));
+  first.control.close();
+  const next = taskSetup({ carried });
+  next.control.observe({ type: "ready", adapter: "claude-code", sessions: [session({ id: randomUUID(), status: "running" }).session] });
+  next.control.observe({ type: "tunnel.ready" });
+  next.window({ type: "session.status", requestId: randomUUID(), sessionId: id });
+  await pause(40);
+  assert.deepEqual(next.sent.map((message) => message.type), ["session.status"], "the read is not held for as long as that takes");
+  next.service({ type: "response", requestId: next.sent[0].requestId, ok: false, code: "native_busy" });
+  next.control.observe(session(null));
+  await pause(60);
+  assert.equal(next.sent.at(-1).requestId, requestId);
+  next.control.close();
 });
 
 test("control: a connection that ends tells the window about its tasks, and notes those that got no message", async () => {
@@ -510,6 +544,13 @@ test("control: a connection that ends tells the window about its tasks, and note
   control.close();
   assert.deepEqual([shown.at(-1).requestId, shown.at(-1).ok], [flying, true]);
   assert.deepEqual(became, [["在路上", "waiting", "not_connected"], ["正在建", "failed", "not_connected"], ["建好没发", "failed", "not_connected"]]);
+  // Told before the window hears that the connection is gone, and once.
+  const ended = taskSetup();
+  ended.control.observe({ type: "ready", adapter: "claude-code" });
+  const last = ended.run(randomUUID(), due("最后一条"));
+  ended.service({ type: "connection.error", code: "connection_lost", message: "x" });
+  ended.control.close();
+  assert.deepEqual(ended.shown.map((message) => message.requestId ?? message.type), [last, "connection.error"]);
   // The window has not noticed yet.
   const count = sent.length;
   const late = run(randomUUID(), due("晚了一步"));
@@ -553,8 +594,9 @@ test("control: how the client lists a task, and the record of tasks", () => {
   const task = { name: "每周审核", prompt: "做事" };
   const write = (tasks) => writeFileSync(file, `\uFEFF${JSON.stringify({ tasks })}`);
   assert.deepEqual(taskListed(join(scratch, "nothing.json"), task), { state: "unknown" });
-  const own = { ...task, id: "1" };
-  const other = { ...task, id: "2" };
+  const target = { type: "new" };
+  const own = { ...task, id: "1", target };
+  const other = { ...task, id: "2", target };
   for (const [tasks, asked, state, id] of [
     [[own], task, "on", "1"],
     [[{ ...own, prompt: " 做事\n", enabled: true }], task, "on", "1"],
@@ -563,6 +605,8 @@ test("control: how the client lists a task, and the record of tasks", () => {
     [[{ ...own, name: "改过", prompt: "改过的事", enabled: false }], { ...task, id: "1" }, "off", "1"],
     [[other], { ...task, id: "1" }, "gone"],
     [[{ ...own, target: { type: "session", sessionId: "a" } }, { ...other, enabled: false, target: { type: "session", sessionId: "b" } }], { ...task, sessionId: "b" }, "off", "2"],
+    [[{ ...own, target: { type: "session", sessionId: "a" } }], { ...task, sessionId: "copied to" }, "gone"],
+    [[{ ...own, target: { type: "session", sessionId: "moved" } }], { ...task, id: "1", sessionId: "a" }, "on", "1"],
     [[{ ...own, target: { type: "new", projectPath: "/a" } }, { ...other, target: { type: "new", projectPath: "/b" } }], { ...task, sessionId: "x", madeIn: "/b" }, "on", "2"],
     ["broken", task, "unknown"],
   ]) {
@@ -576,6 +620,15 @@ test("control: how the client lists a task, and the record of tasks", () => {
   recordTask(record, { name: "b", since: 2, state: "sent", tries: 0 }, 6);
   endTasks(record, 9); // the client was quit
   assert.deepEqual(read(), [{ name: "a", since: 1, state: "failed", code: "quit", tries: 1, at: 9 }], "what was taken at once is not kept");
+  recordTask(record, { name: "c", since: 3, state: "waiting", code: "no_answer", unsure: true, tries: 0 }, 9);
+  endTasks(record, 9);
+  assert.deepEqual([read().at(-1).state, read().at(-1).code], ["unknown", "quit"], "it may have arrived");
+  recordTask(record, { name: "c", since: 13 * 3600_000, state: "sent", tries: 0 }, 13 * 3600_000);
+  assert.equal(read().at(-1).state, "unknown", "the next day's does not make up for it");
+  recordTask(record, { name: "c", since: 4, state: "sent", tries: 0 }, 9);
+  assert.deepEqual(read().slice(-2).map((item) => item.state), ["late", "sent"]);
+  rmSync(record);
+  recordTask(record, { name: "a", since: 1, state: "failed", code: "quit", tries: 1 }, 9);
   recordTask(record, { name: "b", id: "1", since: 3, state: "failed", tries: 1 }, 10);
   recordTask(record, { name: "a", since: 4, state: "sent", tries: 0 }, 11);
   recordTask(record, { name: "b", id: "2", since: 5, state: "sent", tries: 0 }, 11);
@@ -600,6 +653,25 @@ test("control: a scheduled task sent again keeps its opening line", async () => 
   const next = { type: "message.send", requestId: randomUUID(), sessionId: site.id, text: "再来" };
   control.fromWindow(next);
   assert.equal(next.text, "再来");
+  control.close();
+});
+
+test("control: what the user writes while a task waits is not without its opening line", async () => {
+  const { open, saved } = openingSetup("queued");
+  const site = session("/work/site");
+  const { control, sent, run, refuse, accept } = taskSetup({ openings: open(), pace: { patience: 300 } });
+  control.observe({ type: "ready", adapter: "claude-code", sessions: [site] });
+  const line = "\n\nRead the rules and site.";
+  run(site.id, due("x"));
+  refuse();
+  run(site.id, "先说一句");
+  assert.equal(sent.at(-1).text, `先说一句${line}`);
+  accept();
+  run(site.id, "再说一句");
+  assert.equal(sent.at(-1).text, "再说一句");
+  await pause(700);
+  accept();
+  assert.equal(saved().sessions[site.id].id, "site");
   control.close();
 });
 

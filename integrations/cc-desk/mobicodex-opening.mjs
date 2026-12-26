@@ -109,7 +109,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       }
       let line = "";
       if (entry) {
-        const told = [...sending.values()].findLast((item) => item.sessionId === sessionId)?.told ?? sessions[sessionId];
+        const told = [...sending.values()].findLast((item) => item.sessionId === sessionId && !item.waiting)?.told ?? sessions[sessionId];
         const first = !told || told.id !== entry.id;
         if (first || told.stale || told.now !== next.now || (told.later !== next.later && next.at - told.at >= LATER_MS)) {
           const wanted = (!first && typeof entry.again === "string" && entry.again.trim()) || entry.line.trim();
@@ -124,6 +124,10 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       save();
       if (line) log("MobiCodex opening: line added.");
       return add(line);
+    },
+    // The message was refused and goes out some time later; until then its session has been told nothing.
+    wait(requestId) {
+      if (sending.has(requestId)) sending.get(requestId).waiting = true;
     },
     fromWindow(message) {
       if (message?.type === "session.create" && typeof message.projectPath === "string") creating.set(message.requestId, message.projectPath);
