@@ -40,7 +40,7 @@ test('discussion: asking moves the card and leaves one private request; the sess
   const { dir, uid, read, act, request, requests, watched } = await fixture(t);
   assert.deepEqual((await read()).discuss, { session: null });
   const body = mutation(1), asked = await act('discuss', body);
-  assert.equal(asked.statusCode, 200); assert.equal(asked.json().item.state, 'in_progress'); assert.deepEqual(asked.json().discuss, { session: null });
+  assert.equal(asked.statusCode, 200); assert.equal(asked.json().item.state, 'in_progress'); assert.equal(asked.json().item.everDispatched, true); assert.deepEqual(asked.json().discuss, { session: null });
   assert.equal(asked.json().item.lastTransition.reason, '聊聊'); assert.equal(asked.json().item.lastTransition.actor, 'user');
   assert.deepEqual(await requests(), [`${uid}.json`]);
   const file = path.join(dir, `${uid}.json`), entry = JSON.parse(await fs.readFile(file, 'utf8'));

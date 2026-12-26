@@ -181,7 +181,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
       {tx.current && !tx.current.posted && <button type="button" className="page-button quiet wide" disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
       {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setItem(value.item); setNotice('已刷新版本；你的标题和说明仍保留，请核对后再保存'); })}>刷新版本并核对</button>}
       {item && !tx.current && <button type="button" className="page-button quiet wide" disabled={busy || Boolean(pending.current)} onClick={reset}>新建另一张</button>}
-      {item?.everDispatched && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
+      {item?.capture && item.everDispatched && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
       {item?.capture && !item.everDispatched && item.state === 'todo' && item.currentAttempt.delivery === 'none' && <button type="button" className="page-button danger wide" aria-label="删除事项" disabled={controlsDisabled || pending.current?.kind === 'edit'} onClick={() => { if (pending.current?.kind === 'delete' || window.confirm('删除这张尚未派发的捕获卡？')) void run(remove); }}><Trash2 size={18} aria-hidden="true" />删除事项</button>}
       </Page>
     </FullPage>, document.body)}

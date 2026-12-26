@@ -244,7 +244,7 @@ export class WorkItemStore {
     });
   }
   action(uid: string, action: UserAction, reason: string | null, mutation: Mutation, owner: string, guard: Guard) {
-    return this.mutate(uid, mutation, { action, reason, owner }, guard, item => userAction(item, action, new Date().toISOString(), reason));
+    return this.mutate(uid, mutation, { action, reason, owner }, guard, item => userAction(item, action, new Date().toISOString(), reason), action === 'discuss');
   }
   verify(uid: string, decision: 'accept' | 'return', reason: string | null, mutation: Mutation, owner: string, guard: Guard) {
     return this.mutate(uid, mutation, { verify: decision, reason, owner }, guard, item => verifyItem(item, decision, new Date().toISOString(), reason));
@@ -292,7 +292,8 @@ export class WorkItemStore {
       return { ...this.info(), imports: clone(imports) };
     });
   }
-  private mutate(uid: string, mutation: Mutation, command: unknown, guard: Guard, run: (item: WorkItem) => WorkItem | Promise<WorkItem>) {
+  /** `handedOver`: a session now works from this card, so it can no longer be deleted and other local tools leave it alone. */
+  private mutate(uid: string, mutation: Mutation, command: unknown, guard: Guard, run: (item: WorkItem) => WorkItem | Promise<WorkItem>, handedOver = false) {
     uuid.parse(uid); mutationSchema.parse(mutation); const signature = fingerprint({ command, mutation });
     return this.serialize(async () => {
       guard(); const next = clone(this.snapshot()), entry = next.entries.find(e => e.item.uid === uid);
@@ -303,7 +304,7 @@ export class WorkItemStore {
       if (entry.item.revision !== mutation.expectedRevision) throw workItemError('work_item_revision_conflict');
       const updated = await run(entry.item);
       if (updated === entry.item) return this.get(uid);
-      if (updated.currentAttempt.delivery !== 'none' || updated.currentAttempt.channel || updated.currentAttempt.sessionId) entry.everDispatched = true;
+      if (handedOver || updated.currentAttempt.delivery !== 'none' || updated.currentAttempt.channel || updated.currentAttempt.sessionId) entry.everDispatched = true;
       entry.item = { ...updated, revision: entry.item.revision + 1, updatedAt: new Date().toISOString() };
       entry.receipts.push({ mutationId: mutation.mutationId, fingerprint: signature, revision: entry.item.revision });
       entry.receipts = entry.receipts.slice(-limits.receipts);
