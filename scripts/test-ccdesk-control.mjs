@@ -172,10 +172,18 @@ test("control: a scheduled task goes before the read of its session, and again w
   service({ type: "response", requestId: third.requestId, ok: true, sessionId: task });
   assert.deepEqual(shown, [told], "and once");
   assert.deepEqual(became, [["每周审核", "waiting", "native_busy"], ["每周审核", "sent", ""]]);
-  assert.equal(sent.at(-1), third, "the read still waits for the run to settle");
+  await pause(40);
+  assert.equal(sent.at(-1), third);
+  assert.deepEqual(logs, ["MobiCodex control: scheduled task refused (native_busy); trying again.", "MobiCodex control: scheduled task sent after 3 attempts."]);
+
+  // Taken at once, the read waits for the run to settle.
+  const prompt = made("每周审核");
+  const taken = randomUUID();
+  window({ type: "message.send", requestId: taken, sessionId: prompt, text: due("每周审核") });
+  service({ type: "response", requestId: taken, ok: true, sessionId: prompt });
+  assert.equal(sent.at(-1).requestId, taken);
   await pause(40);
   assert.equal(sent.at(-1).type, "session.status");
-  assert.deepEqual(logs, ["MobiCodex control: scheduled task refused (native_busy); trying again.", "MobiCodex control: scheduled task sent after 3 attempts."]);
 
   // Not for good reasons, not for ever.
   const other = randomUUID();
@@ -220,9 +228,9 @@ test("control: a scheduled task goes before the read of its session, and again w
   next.control.observe({ type: "tunnel.ready" });
   await pause(90);
   assert.deepEqual([next.sent.length, next.sent[0].text, next.sent[0].sessionId], [1, due("每周审核", "断线"), task]);
-  const taken = { type: "response", requestId: next.sent[0].requestId, ok: true, sessionId: task };
-  next.control.observe(taken);
-  assert.equal(next.control.consume(taken), true);
+  const accepted = { type: "response", requestId: next.sent[0].requestId, ok: true, sessionId: task };
+  next.control.observe(accepted);
+  assert.equal(next.control.consume(accepted), true);
   assert.deepEqual([shown.length, carried.length], [seen, 0], "the new window did not ask for it");
   next.control.close();
 });
@@ -255,7 +263,7 @@ function taskSetup(options = {}) {
 
 test("control: a waiting task that is switched off is dropped, and one run again by hand goes out once", async () => {
   let state = "on";
-  const { control, sent, shown, became, run, refuse } = taskSetup({ listed: () => state });
+  const { control, sent, shown, became, run, refuse } = taskSetup({ listed: ({ name }) => ({ state, id: name }) });
   control.observe({ type: "ready", adapter: "claude-code" });
   const sessionId = randomUUID();
   run(sessionId, due("甲", "做事", "2026-01-01 09:00"));
@@ -283,35 +291,49 @@ test("control: a waiting task that is switched off is dropped, and one run again
   refuse();
   await pause(1100);
   assert.deepEqual([sent.length, became.at(-1)], [5, ["丙", "stopped"]], "deleted meanwhile");
+  // Switched off while it waits and then run by hand: the user wants this one.
+  state = "on";
+  run(sessionId, due("丁"));
+  refuse();
+  state = "off";
+  const wanted = run(sessionId, due("丁"));
+  assert.equal(shown.at(-1).requestId, wanted);
+  assert.deepEqual([sent.length, sent.at(-1).text], [7, due("丁")]);
   control.close();
 });
 
 test("control: a task whose text was changed and that is run again goes out with the new text only", async () => {
-  let prompts = ["旧"];
-  const { control, sent, became, run, refuse, accept } = taskSetup({ listed: ({ prompt }, exact) => (prompts.includes(prompt) || !exact ? "on" : "gone") });
+  let list = { 旧: "1" };
+  const listed = ({ id, prompt }) => (id === undefined ? { state: list[prompt] ? "on" : "gone", id: list[prompt] } : { state: Object.values(list).includes(id) ? "on" : "gone", id });
+  const { control, sent, shown, became, run, refuse, accept } = taskSetup({ listed });
   control.observe({ type: "ready", adapter: "claude-code" });
   const sessionId = randomUUID();
   run(sessionId, due("甲", "旧"));
   refuse();
-  prompts = ["新"];
-  run(sessionId, due("甲", "新"));
-  assert.deepEqual([sent.length, sent.at(-1).text, became.at(-1)], [2, due("甲", "新"), ["甲", "stopped"]]);
+  list = { 新: "1" };
+  run(sessionId, due("改了名字", "新"));
+  assert.deepEqual([sent.length, sent.at(-1).text, became.at(-1)], [2, due("改了名字", "新"), ["甲", "stopped"]]);
   // The one with the old text is on its way when the new one goes out: it is not tried again.
-  prompts = ["更新"];
+  list = { 更新: "1" };
   const old = sent.at(-1).requestId;
   const latest = run(sessionId, due("甲", "更新"));
   refuse("capacity", old);
+  assert.deepEqual([shown.at(-1).requestId, shown.at(-1).ok], [old, false]);
   await pause(600);
   assert.equal(sent.length, 3);
   accept(latest);
-  // Two tasks can share a name and be in the list both.
-  prompts = ["一", "二"];
+  // Two tasks can share a name.
+  list = { 一: "2", 二: "3" };
   run(sessionId, due("同名", "一"));
   refuse();
   run(sessionId, due("同名", "二"));
   refuse();
   await pause(1100);
   assert.deepEqual(sent.slice(-2).map((message) => message.text), [due("同名", "一"), due("同名", "二")]);
+  // A task's message the user edited is the user's.
+  const typed = run(sessionId, due("同名", "一，再加一句"));
+  refuse();
+  assert.deepEqual([shown.at(-1).requestId, shown.at(-1).ok], [typed, false]);
   control.close();
 });
 
@@ -403,11 +425,112 @@ test("control: a task's message lost with the connection goes again as the same 
   // Lost again, this time an attempt with an id of its own.
   third.control.close();
   assert.equal(carried[0].underway, third.sent[2].requestId);
+  // Unsure for too long, and unsure when the user runs it again: neither is kept to swallow the next one.
+  for (const again of [false, true]) {
+    const kept = [];
+    const lost = taskSetup({ carried: kept });
+    lost.control.observe({ type: "ready", adapter: "claude-code" });
+    const sessionId = randomUUID();
+    lost.run(sessionId, due("乙"));
+    lost.control.close();
+    if (!again) kept[0].until = Date.now() + 60;
+    const back = taskSetup({ carried: kept });
+    back.control.observe({ type: "tunnel.ready" });
+    await pause(20);
+    back.refuse("session_busy");
+    if (!again) await pause(100);
+    assert.deepEqual([back.became.at(-1), kept.length], again ? [["乙", "waiting", "session_busy"], 1] : [["乙", "unknown", "session_busy"], 0]);
+    back.run(sessionId, due("乙"));
+    assert.deepEqual([back.sent.length, kept.length], [2, 0]);
+    back.control.close();
+  }
   // Away for longer than a task is tried for: said, not silent.
   carried[0].until = Date.now() - 1;
   const late = taskSetup({ carried });
   late.control.observe({ type: "tunnel.ready" });
   assert.deepEqual([late.sent.length, late.became, carried.length], [0, [["甲", "failed", "not_connected"]], 0]);
+});
+
+test("control: the window's read of a session does not get in the way of a message sent again there", async () => {
+  const carried = [];
+  const first = taskSetup({ carried });
+  first.control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = randomUUID();
+  first.run(sessionId, due("甲"));
+  first.control.close();
+  const next = taskSetup({ carried, pace: { idle: 100, again: 10 } });
+  const read = () => next.window({ type: "session.status", requestId: randomUUID(), sessionId });
+  next.control.observe({ type: "ready", adapter: "claude-code" });
+  const early = read(); // before commands can run
+  next.control.observe({ type: "tunnel.ready" });
+  read();
+  await pause(150);
+  assert.deepEqual(next.sent.map((message) => message.requestId), [early], "the message waits for the read that is going on, a later read for the message");
+  next.service({ type: "response", requestId: early, ok: true, sessionId });
+  await pause(50);
+  assert.equal(next.sent.at(-1).type, "message.send");
+  next.accept();
+  await pause(20);
+  assert.equal(next.sent.at(-1).type, "session.status");
+  next.control.close();
+});
+
+test("control: a waiting task keeps out of a run that is going on in its session", async () => {
+  const { control, sent, became, run, refuse } = taskSetup({ pace: { patience: 1500 } });
+  const id = randomUUID();
+  const session = (activeRun) => ({ type: "session.updated", session: { id, projectPath: "/x", activeRun } });
+  control.observe({ type: "ready", adapter: "claude-code", sessions: [] });
+  run(id, due("甲"));
+  refuse();
+  control.observe(session({ id: randomUUID(), status: "running" })); // the user typed something there
+  await pause(700);
+  assert.equal(sent.length, 1);
+  control.observe(session(null));
+  await pause(60);
+  assert.equal(sent.length, 2);
+  refuse();
+  control.observe(session({ id: randomUUID(), status: "running" }));
+  await pause(1200);
+  assert.deepEqual([sent.length, became.at(-1)], [2, ["甲", "failed", "run_active"]]);
+  control.close();
+});
+
+test("control: a connection that ends tells the window about its tasks, and notes those that got no message", async () => {
+  const carried = [];
+  const { control, sent, shown, became, run, made, window, service } = taskSetup({ carried });
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const used = made("/a", "发过的");
+  run(used, due("发过的"));
+  service({ type: "response", requestId: sent.at(-1).requestId, ok: true, sessionId: used });
+  made("/b", "建好没发");
+  window({ type: "session.create", requestId: randomUUID(), title: "正在建", projectPath: "/c" });
+  window({ type: "session.create", requestId: randomUUID(), title: "新会话", projectPath: "/c" }); // the user's
+  const flying = run(randomUUID(), due("在路上"));
+  became.length = 0;
+  control.close();
+  assert.deepEqual([shown.at(-1).requestId, shown.at(-1).ok], [flying, true]);
+  assert.deepEqual(became, [["在路上", "waiting", "not_connected"], ["正在建", "failed", "not_connected"], ["建好没发", "failed", "not_connected"]]);
+  // The window has not noticed yet.
+  const count = sent.length;
+  const late = run(randomUUID(), due("晚了一步"));
+  assert.deepEqual([sent.length, shown.at(-1).requestId, became.at(-1)], [count, late, ["晚了一步", "waiting", "not_connected"]]);
+  const next = taskSetup({ carried });
+  next.control.observe({ type: "tunnel.ready" });
+  await pause(30);
+  assert.deepEqual(next.sent.map((message) => [message.text, message.requestId === flying]), [[due("在路上"), true], [due("晚了一步"), false]]);
+  next.control.close();
+});
+
+test("control: the read of a task's new session waits for the first answer only", async () => {
+  const { control, sent, run, made, refuse, window } = taskSetup({ pace: { idle: 5000 } });
+  control.observe({ type: "ready", adapter: "claude-code" });
+  const sessionId = made("/a");
+  window({ type: "session.status", requestId: randomUUID(), sessionId });
+  run(sessionId, due("任务"));
+  assert.equal(sent.at(-1).type, "message.send");
+  refuse();
+  assert.equal(sent.at(-1).type, "session.status", "the window locks its input until it has the answer");
+  control.close();
 });
 
 test("control: without any answer the window is told before it gives up, and the task is noted", async () => {
@@ -421,7 +544,7 @@ test("control: without any answer the window is told before it gives up, and the
   const quick = run(randomUUID(), due("乙"));
   accept(quick);
   await pause(50);
-  assert.deepEqual([shown.length, became.length], [2, 2], "nothing to say about one that is answered in time");
+  assert.deepEqual([shown.length, became.slice(2)], [2, [["乙", "sent"]]], "nothing more to say about one that is answered in time");
   control.close();
 });
 
@@ -429,34 +552,36 @@ test("control: how the client lists a task, and the record of tasks", () => {
   const file = join(scratch, "schedules.json");
   const task = { name: "每周审核", prompt: "做事" };
   const write = (tasks) => writeFileSync(file, `\uFEFF${JSON.stringify({ tasks })}`);
-  const weekly = { type: "weekly", days: [7], time: "20:40" };
-  const once = { type: "once", at: "2026-01-01T09:00" };
-  assert.equal(taskListed(join(scratch, "nothing.json"), task), "unknown");
-  for (const [tasks, state, exact = state] of [
-    [[{ ...task, enabled: true, schedule: weekly }], "on"],
-    [[{ ...task, enabled: false, schedule: weekly }], "off"],
-    [[], "gone"],
-    [[{ ...task, prompt: "改过的事", schedule: weekly }], "on", "gone"],
-    [[{ ...task, name: "改过的名字", schedule: weekly }], "on", "gone"],
-    [[{ ...task, enabled: false, schedule: weekly }, { ...task, name: "同样的事", schedule: weekly }], "off"],
-    [[{ ...task, enabled: false, schedule: weekly }, { ...task, prompt: "另一件", schedule: weekly }], "off"],
-    [[{ ...task, prompt: "另一件", schedule: once }], "gone"],
-    [[{ ...task, prompt: " 做事\n", schedule: once }], "on"],
-    ["broken", "unknown"],
+  assert.deepEqual(taskListed(join(scratch, "nothing.json"), task), { state: "unknown" });
+  const own = { ...task, id: "1" };
+  const other = { ...task, id: "2" };
+  for (const [tasks, asked, state, id] of [
+    [[own], task, "on", "1"],
+    [[{ ...own, prompt: " 做事\n", enabled: true }], task, "on", "1"],
+    [[{ ...own, enabled: false }, { ...other, name: "同样的事" }], task, "off", "1"],
+    [[{ ...own, prompt: "改过的事" }], task, "gone"],
+    [[{ ...own, name: "改过", prompt: "改过的事", enabled: false }], { ...task, id: "1" }, "off", "1"],
+    [[other], { ...task, id: "1" }, "gone"],
+    [[{ ...own, target: { type: "session", sessionId: "a" } }, { ...other, enabled: false, target: { type: "session", sessionId: "b" } }], { ...task, sessionId: "b" }, "off", "2"],
+    [[{ ...own, target: { type: "new", projectPath: "/a" } }, { ...other, target: { type: "new", projectPath: "/b" } }], { ...task, sessionId: "x", madeIn: "/b" }, "on", "2"],
+    ["broken", task, "unknown"],
   ]) {
     write(tasks);
-    assert.deepEqual([taskListed(file, task), taskListed(file, task, true)], [state, exact], JSON.stringify(tasks));
+    assert.deepEqual(taskListed(file, asked), id ? { state, id } : { state }, JSON.stringify(tasks));
   }
   const record = join(scratch, "one.tasks.json");
   const read = () => JSON.parse(readFileSync(record, "utf8")).tasks;
   endTasks(record); // nothing there yet
   recordTask(record, { name: "a", since: 1, state: "waiting", code: "capacity", tries: 1 }, 5);
-  recordTask(record, { name: "b", since: 2, state: "sent", tries: 3 }, 6);
+  recordTask(record, { name: "b", since: 2, state: "sent", tries: 0 }, 6);
   endTasks(record, 9); // the client was quit
-  assert.deepEqual(read(), [{ name: "a", since: 1, state: "failed", code: "quit", tries: 1, at: 9 }, { name: "b", since: 2, state: "sent", tries: 3, at: 6 }]);
-  recordTask(record, { name: "a", since: 1, state: "sent", tries: 3 }, 6);
-  for (let i = 0; i < 40; i++) recordTask(record, { name: "b", since: i, state: "failed", tries: 9 }, 7);
-  assert.deepEqual([read().length, read().at(-1).since], [30, 39]);
+  assert.deepEqual(read(), [{ name: "a", since: 1, state: "failed", code: "quit", tries: 1, at: 9 }], "what was taken at once is not kept");
+  recordTask(record, { name: "b", id: "1", since: 3, state: "failed", tries: 1 }, 10);
+  recordTask(record, { name: "a", since: 4, state: "sent", tries: 0 }, 11);
+  recordTask(record, { name: "b", id: "2", since: 5, state: "sent", tries: 0 }, 11);
+  assert.deepEqual(read().map((item) => [item.name, item.state]), [["a", "late"], ["b", "failed"], ["a", "sent"]], "taken later: made up for");
+  for (let i = 0; i < 40; i++) recordTask(record, { name: "b", since: 100 + i, state: "failed", tries: 9 }, 7);
+  assert.deepEqual([read().length, read().at(-1).since], [30, 139]);
 });
 
 test("control: a scheduled task sent again keeps its opening line", async () => {
