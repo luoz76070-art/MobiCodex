@@ -8,7 +8,7 @@ import ts from 'typescript';
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'work-item-handoff-'));
 test.after(()=>fs.rm(dir,{recursive:true,force:true}));
 await build({stdin:{contents:`export * from './apps/mobile/src/features/handoff/model'; export * from './apps/mobile/src/features/capture/model'; export * from './apps/mobile/src/features/connection/http';`,resolveDir:process.cwd()},outfile:path.join(dir,'model.mjs'),bundle:true,platform:'node',format:'esm',define:{'import.meta.env':'{}'}});
-const {handoffClient,handoffLabels,agentLabels,captureApi,ensureHttpOk,stateActions,stateActionRequest,discussionStage,discussionLateMs}=await import(path.join(dir,'model.mjs'));
+const {handoffClient,handoffLabels,agentLabels,captureApi,ensureHttpOk,stateActions,stateActionRequest,discussionStage,discussionLateMs,removable}=await import(path.join(dir,'model.mjs'));
 const request=()=>({storeId:crypto.randomUUID(),expectedRevision:1,handoffId:crypto.randomUUID(),target:{agentId:'claude',sessionId:crypto.randomUUID()}});
 const target={agentId:'claude',sessionId:crypto.randomUUID(),title:'已有会话',cwd:'/fixture/project with spaces'};
 const preview={text:'确切文本\n原文保持',attachments:[],target,sendNumber:1,previewHash:'a'.repeat(64)};
@@ -103,6 +103,14 @@ test('聊聊 is offered only by a computer that can open sessions and never on a
   assert.equal(discussionStage({...asked(1000),state:'todo'},none,now),'ready');
   assert.throws(()=>ensureHttpOk(503,{error:'work_item_discuss_failed'}),/再试一次/);
 });
+test('删除 is offered on any settled or discussed card, not while an agent works from it nor beside the capture card\'s own button',()=>{
+  const card=(state,delivery='none',more={})=>({state,currentAttempt:{delivery},...more});
+  for(const state of ['todo','in_progress'])assert.equal(removable(card(state,'delivered')),false);
+  for(const state of ['todo','in_progress','to_verify','done','returned'])assert.equal(removable(card(state)),true);
+  assert.equal(removable(card('done','delivered')),true);
+  assert.equal(removable(card('todo','none',{capture:{}})),false);assert.equal(removable(card('todo','none',{capture:{},everDispatched:true})),true);
+  assert.throws(()=>ensureHttpOk(409,{error:'work_item_discuss_session_failed'}),/别的也都没删/);
+});
 test('state actions follow W1: only the user verifies, returns need a reason, todo has none',()=>{
   assert.deepEqual(stateActions('todo'),[]);
   assert.deepEqual(stateActions('to_verify').map(a=>[a.route,a.body]),[['verify',{decision:'accept'}],['verify',{decision:'return'}]]);
@@ -114,3 +122,44 @@ test('state actions follow W1: only the user verifies, returns need a reason, to
   assert.deepEqual(stateActionRequest({uid:'u1',revision:7},stateActions('in_progress')[0],null,'m2').body,{mutationId:'m2',expectedRevision:7,action:'review'});
 });
 
+
+// ItemDiscussion itself, with the same small stand-in for React as above.
+async function discussion(over={}){
+  const text=await fs.readFile('apps/mobile/src/features/handoff/ItemDiscussion.tsx','utf8');
+  const js=ts.transpileModule(text.replace(/^import .*$/gmu,'').replace('export function','function'),{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,jsxFactory:'h',jsxFragmentFactory:'Fragment'}}).outputText;
+  const slots=[],effects=[],calls=[];let cursor=0,dirty=false,tree,deleted=0;
+  const item={uid:'u',revision:3,title:'看看这个',state:'in_progress',currentAttempt:{delivery:'none'},codeRefs:[],lastTransition:null,everDispatched:true};
+  const props={item,disabled:false,edited:false,onItem:value=>{props.item=value;dirty=true;},onOpenTarget(){},onDeleted(){deleted++;},send:async(route,method='GET',body)=>{
+    calls.push([method,route,body]);
+    if(over[route.split('/u')[1]])return over[route.split('/u')[1]](body);
+    if(route.endsWith('/discuss'))return {sessions:1,removes:['讨论记录'],keeps:['建了一个文件夹'],note:'「某篇」'};
+    return {item:props.item,discuss:{session:{agentId:'ccdesk',sessionId:'s'},manage:true},stopped:true};
+  }};
+  const useState=value=>{const i=cursor++;slots[i]??={value};return[slots[i].value,next=>{slots[i].value=next;dirty=true;}];};
+  const useEffect=(fn,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});};
+  const h=(type,p,...children)=>({type,props:{...p,children}});
+  const Component=new Function('useEffect','useState','createPortal','useBackLayer','BottomSheet','discussionStage','removable','window','document','h','Fragment',js+';return ItemDiscussion;')(useEffect,useState,v=>v,()=>{},'sheet',discussionStage,removable,{confirm:()=>true},{},h,'fragment');
+  const nodes=n=>Array.isArray(n)?n.flatMap(nodes):n&&typeof n==='object'?[n,...nodes(n.props.children)]:[],text2=n=>Array.isArray(n)?n.map(text2).join(''):n&&typeof n==='object'?text2(n.props.children):typeof n==='string'||typeof n==='number'?String(n):'';
+  const render=()=>{do{dirty=false;cursor=0;tree=Component(props);for(const f of effects.splice(0))f();}while(dirty);return tree;};
+  const settle=async()=>{for(let i=0;i<5;i++){render();await tick();}render();};
+  await settle();
+  return {calls,settle,text:()=>text2(render()),deleted:()=>deleted,find:check=>nodes(render()).find(check),stop(){for(const s of slots)s?.cleanup?.();},
+    async click(label){const b=nodes(render()).find(n=>n.type==='button'&&text2(n)===label);assert.ok(b,`button ${label}`);assert.ok(!b.props.disabled,label);b.props.onClick();await settle();}};
+}
+test('不做了 asks the computer once and says when the session could not be stopped',async t=>{
+  const d=await discussion({'/discuss/stop':()=>({item:{uid:'u',revision:4,title:'看看这个',state:'returned',currentAttempt:{delivery:'none'},codeRefs:[],lastTransition:null},discuss:{session:null,manage:true},stopped:false})});t.after(()=>d.stop());
+  await d.click('不做了');assert.equal(d.calls.filter(c=>c[1].endsWith('/stop')).length,1);assert.match(d.text(),/没能马上停下/);assert.equal(d.text().includes('不做了'),false);
+});
+test('删除 lists everything first, keeps the note unless asked, and stays open when the computer refuses',async t=>{
+  let refuse=true;
+  const d=await discussion({'/discuss/delete':()=>{if(refuse)throw new Error('对话没删掉');return {deleted:true};}});t.after(()=>d.stop());
+  await d.click('删除…');for(const piece of ['对话（找不回来）','讨论记录','建了一个文件夹','「某篇」'])assert.ok(d.text().includes(piece),piece);
+  assert.equal(d.calls.some(c=>c[0]==='POST'),false);
+  await d.click('删除');assert.match(d.text(),/对话没删掉/);assert.equal(d.deleted(),0);
+  refuse=false;d.find(n=>n.type==='input').props.onChange({target:{checked:true}});await d.click('删除');
+  assert.deepEqual(d.calls.filter(c=>c[0]==='POST').map(c=>c[2]),[{note:false,sessions:1},{note:true,sessions:1}]);assert.equal(d.deleted(),1);
+});
+test('an answer lost on the way counts as deleted when the card is gone',async t=>{
+  const d=await discussion({'/discuss/delete':()=>{throw Object.assign(new Error('HTTP 404'),{status:404});}});t.after(()=>d.stop());
+  await d.click('删除…');await d.click('删除');assert.equal(d.deleted(),1);
+});

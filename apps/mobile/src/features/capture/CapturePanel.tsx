@@ -151,7 +151,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     {open && createPortal(<FullPage label={item ? '事项' : '新建事项'} className="capture-page" onClose={leave}>
       <Page title={item ? '事项' : '新建事项'} subtitle={item ? workItemTabs.find(tab => tab.state === item.state)?.label : '保存后可以再交给 Agent'} onClose={leave}
         action={<button type="button" className="page-button" aria-label={saveLabel} disabled={controlsDisabled || pending.current?.kind === 'delete'} onClick={() => void run(save)}>{busy ? '处理中…' : tx.current ? '重试保存' : '保存'}</button>}
-        footer={item ? <ItemDiscussion key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked} edited={edited} onItem={sync} onOpenTarget={onOpenTarget} /> : <div className="capture-bar">
+        footer={item ? <ItemDiscussion key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked} edited={edited} onItem={sync} onOpenTarget={onOpenTarget} onDeleted={() => { reset(); onClose(); }} /> : <div className="capture-bar">
           <button type="button" className="icon-button" aria-label="从相册选图" disabled={locked || !connected} onClick={choosePhotos}><ImagePlus size={22} aria-hidden="true" /></button>
           <span>{!locked && connected ? '也可以点麦克风说' : ''}</span>
           {!locked && connected && <VoiceInput capture onCapture={setRaw} endpoint={endpoint} token={token} draft={detail} onDraft={setDetail} scope={`capture:${scope}:${draftId}`} thread={`capture:${draftId}`} recovery={voice} />}
@@ -187,7 +187,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
       {tx.current && !tx.current.posted && <button type="button" className="page-button quiet wide" disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
       {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setDetail(rebaseDraft(item.detail, detail, value.item.detail)); if (title === item.title) setTitle(value.item.title); setItem(value.item); setNotice(value.item.detail === item.detail ? '已刷新版本；你的标题和说明仍保留，请核对后再保存' : '已换成电脑上的最新内容，你新写的几行放在最前面，请核对后再保存'); })}>刷新版本并核对</button>}
       {item && !tx.current && <button type="button" className="page-button quiet wide" disabled={busy || Boolean(pending.current)} onClick={reset}>新建另一张</button>}
-      {item?.capture && item.everDispatched && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
+      {item?.capture && item.everDispatched && item.currentAttempt.delivery !== 'none' && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
       {item?.capture && !item.everDispatched && item.state === 'todo' && item.currentAttempt.delivery === 'none' && <button type="button" className="page-button danger wide" aria-label="删除事项" disabled={controlsDisabled || pending.current?.kind === 'edit'} onClick={() => { if (pending.current?.kind === 'delete' || window.confirm('删除这张尚未派发的捕获卡？')) void run(remove); }}><Trash2 size={18} aria-hidden="true" />删除事项</button>}
       </Page>
     </FullPage>, document.body)}

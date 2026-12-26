@@ -46,6 +46,11 @@ export function stateActions(state: WorkItem['state']): StateAction[] {
   if (state === 'returned' || state === 'done') return [{ label: '重新打开', route: 'actions', body: { action: 'reopen' } }];
   return [];
 }
+/** 「删除」 under 「聊聊」: not while an agent works from the card, and not where an untouched capture card has its own button. */
+export function removable(item: Pick<WorkItem, 'state' | 'currentAttempt' | 'capture' | 'everDispatched'>) {
+  if (['todo', 'in_progress'].includes(item.state) && item.currentAttempt.delivery !== 'none') return false;
+  return !(item.capture && !item.everDispatched && item.state === 'todo');
+}
 /** Where 「聊聊」 stands on this card: not offered, can be asked, being opened, taking too long, or in a session. */
 export type DiscussionStage = 'none' | 'ready' | 'opening' | 'late' | 'open';
 export const discussionLateMs = 5 * 60_000;

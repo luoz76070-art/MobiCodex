@@ -21,6 +21,8 @@ function connectionCode(code: string) {
 function requestCode(code: string | undefined) {
   if (code === "not_found") return agentError("CCDESK_SESSION_NOT_FOUND", 404);
   if (code === "invalid_cursor") return agentError("CCDESK_HISTORY_CURSOR_INVALID", 400);
+  // The session is being read or changed at this moment; the same request goes through a little later.
+  if (code === "native_busy" || code === "session_busy" || code === "run_active") return agentError("CCDESK_BUSY", 409);
   return agentError("CCDESK_REQUEST_FAILED", 502);
 }
 

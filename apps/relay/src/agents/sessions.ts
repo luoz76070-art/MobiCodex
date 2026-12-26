@@ -53,6 +53,8 @@ export interface SessionAdapter {
   watchSession(sessionId: string, onSnapshot: (snapshot: AgentSessionSnapshot) => void, onDisconnect: () => void): Promise<() => void>;
   sendMessage(sessionId: string, input: AgentOperation & { text: string; delivery: "steer" | "queue" }): Promise<AgentDelivery>;
   interruptSession(sessionId: string, input: AgentOperation): Promise<AgentDelivery>;
+  /** Stops the session's run, if any, and with `remove` deletes the session; `missing` when there is none. */
+  endSession?(sessionId: string, input: { remove: boolean }): Promise<"ended" | "missing">;
   cancelQueuedMessage?(sessionId: string, id: string, input: AgentOperation): Promise<AgentDelivery>;
   respondQuestion(sessionId: string, id: string, input: AgentOperation & { answers: string[][] }): Promise<AgentDelivery>;
   respondPermission(sessionId: string, id: string, input: AgentOperation & { decision: "once" | "always" | "reject"; reason?: string }): Promise<AgentDelivery>;

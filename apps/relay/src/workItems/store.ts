@@ -37,6 +37,11 @@ const clone = <T>(value: T): T => structuredClone(value);
 export type ItemFields = z.infer<typeof fieldsSchema>;
 export type Mutation = z.infer<typeof mutationSchema>;
 
+/** An agent handed this card reads it and its images until it is done. */
+export function assertRemovable(item: WorkItem) {
+  if (['todo', 'in_progress'].includes(item.state) && item.currentAttempt.delivery !== 'none') throw workItemError('work_item_delete_forbidden');
+}
+
 /** A single Relay owns writes. No watcher, dispatch, background replay or asset deletion. */
 export class WorkItemStore {
   private data: Snapshot | null = null;
@@ -145,6 +150,26 @@ export class WorkItemStore {
       const item = this.data?.entries.find(e => e.item.uid === uid)?.item;
       if (item?.capture) await this.captures.remove(item.capture.assetIds).catch(() => {});
       return result;
+    });
+  }
+  /**
+   * Takes a card out for good, whatever its state, together with its images. It leaves no `deleted` mark: that one is only
+   * for capture cards nobody started on, and a gateway of an earlier version would refuse the whole file over any other.
+   */
+  remove(uid: string, guard: Guard) {
+    uuid.parse(uid);
+    return this.serialize(async () => {
+      guard(); const next = clone(this.snapshot()), entry = next.entries.find(e => e.item.uid === uid);
+      if (!entry) throw workItemError('work_item_not_found', 404);
+      if (entry.deleted) throw workItemError('work_item_deleted', 410);
+      assertRemovable(entry.item);
+      next.entries = next.entries.filter(e => e !== entry); next.imports = next.imports.filter(e => e.uid !== uid);
+      await this.commit(next, [], guard);
+      this.tell({ uid, revision: entry.item.revision + 1, storeRevision: next.storeRevision, deleted: true });
+      return entry.item;
+    }).then(async item => {
+      if (item.capture) await this.captures.remove(item.capture.assetIds).catch(() => {});
+      return { uid, deleted: true as const, ...this.info() };
     });
   }
   /**
@@ -331,8 +356,11 @@ export class WorkItemStore {
     await this.persist(next, guard);
     this.data = next;
     for (const uid of changed) { const entry = next.entries.find(e => e.item.uid === uid)!, item = entry.item;
-      for (const listener of this.listeners) { try { listener({ uid, revision: entry.deleted?.revision ?? item.revision, storeRevision: next.storeRevision, ...(entry.deleted ? { deleted: true as const } : {}) }); } catch { /* A disconnected consumer cannot roll back a committed write. */ } }
+      this.tell({ uid, revision: entry.deleted?.revision ?? item.revision, storeRevision: next.storeRevision, ...(entry.deleted ? { deleted: true as const } : {}) });
     }
+  }
+  private tell(event: WorkItemChange) {
+    for (const listener of this.listeners) { try { listener(event); } catch { /* A disconnected consumer cannot roll back a committed write. */ } }
   }
   private async persist(next: Snapshot, guard: Guard = () => {}) {
     const dir = path.dirname(this.file); await fs.mkdir(dir, { recursive: true, mode: 0o700 });

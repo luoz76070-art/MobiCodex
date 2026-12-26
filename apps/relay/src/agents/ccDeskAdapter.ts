@@ -16,7 +16,12 @@ const WATCHES = 8;
 // relayed link takes 20-30 s; an idle lingering reader costs almost nothing.
 const LINGER_MS = 600_000;
 // A session that stops being read is remembered for a while, so following it again asks only for the events since.
-const REMEMBERED = 16, REMEMBER_MS = 3_600_000;
+const REMEMBERED = 16, REMEMBER_MS = 12 * 3_600_000;
+// Signing in takes seconds over a relayed link. One signed-in connection is kept ready for this long after its last use:
+// the service tells it about every session that changes, so it answers the list, and the next session opened takes it over.
+const DIRECTORY_MS = 2 * 3_600_000;
+const END_MS = 15_000;
+type Directory = { connection: CcDeskConnection; sessions: Map<string, CcDeskSession>; timer?: NodeJS.Timeout; changed: Set<() => void>; release: () => void };
 const none = { inspectLoadedSessions: false, sendMessage: false, steer: false, interrupt: false, approve: false };
 type Listener = { receive: (snapshot: AgentSessionSnapshot) => void; disconnect: () => void };
 type Entry = {
@@ -33,6 +38,8 @@ export type CcDeskDependencies = {
   control?: CcDeskControl;
   lingerMs?: number;
   rememberMs?: number;
+  directoryMs?: number;
+  endMs?: number;
 };
 type Remembered = { transcript: CcDeskTranscript; updatedAt: string; at: number };
 
@@ -51,7 +58,8 @@ const rejected: Record<string, string> = { other_device: "CCDESK_OTHER_DEVICE", 
 /**
  * CC Desk sessions. Reading goes over connections of this gateway's own (one per followed session, the service
  * lets a connection follow one); writing goes through the patched client's socket (integrations/cc-desk), over
- * the client's own connection, so commands run on this Mac as if typed in its window.
+ * the client's own connection, so commands run on this Mac as if typed in its window. Deleting a session runs nothing
+ * and is not among the commands the client relays, so it goes over a connection of this gateway's own.
  */
 export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
   readonly sessionApi: SessionAdapter = this;
@@ -60,6 +68,8 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
   private readonly entries = new Map<string, Entry>();
   private readonly remembered = new Map<string, Remembered>();
   private lingerOrder = 0;
+  private directory: Directory | null = null;
+  private opening: Promise<Directory> | null = null;
   private readonly control: CcDeskControl;
   private probing: Promise<AgentStatus> | null = null;
   private token: string | null = null;
@@ -69,12 +79,119 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
     this.control.on("state", () => {
       // A reader that said it is this computer goes when the window does (or changes who it is), so the service
       // never keeps the computer's seat for MobiCodex alone; the phone reconnects and reads as it then can.
-      const device = this.control.device;
       for (const entry of [...this.entries.values()]) {
         const bound = entry.connection?.device;
-        if (bound && (bound.id !== device?.id || bound.name !== device?.name || bound.platform !== device?.platform)) this.drop(entry);
+        if (bound && !this.sameDevice(bound)) this.drop(entry);
         else this.publish(entry);
       }
+      const bound = this.directory?.connection.device;
+      if (bound && !this.sameDevice(bound)) this.closeDirectory();
+    });
+  }
+
+  private sameDevice(bound: { id: string; name: string; platform?: string }) {
+    const device = this.control.device;
+    return bound.id === device?.id && bound.name === device?.name && bound.platform === device?.platform;
+  }
+
+  /** The kept connection, opened if there is none (or it signed in before the window could say which computer this is). */
+  private async openDirectory(): Promise<Directory> {
+    await this.control.refresh().catch(() => undefined);
+    if (this.directory && !this.directory.connection.device && this.control.device) this.closeDirectory();
+    if (this.directory) { this.keepDirectory(this.directory); return this.directory; }
+    return this.opening ??= (async () => {
+      const connection = await this.connect();
+      if (this.stopped) { connection.close(); throw agentError("CCDESK_STOPPED", 503); }
+      const sessions = new Map((connection.ready?.sessions ?? []).map(session => [session.id, session]));
+      const message = (value: CcDeskServerMessage) => {
+        if (value.type === "session.updated") sessions.set(value.session.id, value.session);
+        else if (value.type === "session.deleted") sessions.delete(value.sessionId);
+        else return;
+        for (const listener of [...opened.changed]) listener();
+      };
+      const closed = () => { opened.release(); for (const listener of [...opened.changed]) listener(); };
+      const opened: Directory = { connection, sessions, changed: new Set(), release: () => {
+        clearTimeout(opened.timer);
+        connection.off("message", message); connection.off("close", closed);
+        if (this.directory === opened) this.directory = null;
+      } };
+      connection.on("message", message); connection.on("close", closed);
+      if (connection.closed) throw agentError("CCDESK_DISCONNECTED");
+      this.directory = opened;
+      this.keepDirectory(opened);
+      return opened;
+    })().finally(() => { this.opening = null; });
+  }
+  private keepDirectory(directory: Directory) {
+    clearTimeout(directory.timer);
+    directory.timer = setTimeout(() => { if (this.directory === directory) this.closeDirectory(); }, this.deps.directoryMs ?? DIRECTORY_MS);
+    directory.timer.unref();
+  }
+  private closeDirectory() {
+    const directory = this.directory;
+    if (!directory) return;
+    directory.release();
+    directory.connection.close();
+    for (const listener of [...directory.changed]) listener();
+  }
+  /** A connection to follow a session with: the kept one if it is ready, with another made ready behind it. */
+  private async connectionForWatch() {
+    const kept = this.directory;
+    // One that something is waiting on stays; so does none that signed in as nobody while the window can now say who.
+    if (!kept || kept.changed.size || kept.connection.closed || (!kept.connection.device && this.control.device)) return this.connect();
+    kept.release();
+    void this.openDirectory().catch(() => undefined);
+    return kept.connection;
+  }
+
+  /**
+   * Stops what a session is doing and, with `remove`, deletes it. The service deletes no session with a run going on,
+   * so the run is stopped first (over the window, whose run it is) and this waits until it has ended.
+   */
+  async endSession(id: string, { remove }: { remove: boolean }): Promise<"ended" | "missing"> {
+    if (!this.validSessionId(id)) throw agentError("CCDESK_INPUT_INVALID", 400);
+    const directory = await this.openDirectory(), hold = () => {};
+    // Held from here on: a session opened meanwhile would otherwise take this connection over, and with it the news of the end.
+    directory.changed.add(hold);
+    try { return await this.endOver(directory, id, remove); } finally { directory.changed.delete(hold); }
+  }
+  private async endOver(directory: Directory, id: string, remove: boolean): Promise<"ended" | "missing"> {
+    const known = () => directory.sessions.get(id);
+    // The list of a reader that cannot say which computer it is may leave out sessions that are there.
+    if (!known()) { if (!directory.connection.device) throw agentError("CCDESK_CONTROL_UNAVAILABLE", 409); return "missing"; }
+    if (!this.onThisMac(known()!)) throw agentError("CCDESK_OTHER_DEVICE", 409);
+    const active = known()!.activeRun;
+    if (active) {
+      const result = await this.control.relay({ type: "run.cancel", requestId: randomUUID(), sessionId: id, runId: active.id });
+      if (!result.ok && result.code !== "run_inactive") throw agentError(rejected[result.code ?? ""] ?? "CCDESK_REJECTED", 409);
+      await this.settled(directory, () => !known()?.activeRun);
+    }
+    if (remove) {
+      const ended = Date.now() + (this.deps.endMs ?? END_MS);
+      for (;;) {
+        try { await directory.connection.request({ type: "session.delete", sessionId: id }, "response"); break; }
+        catch (error) {
+          const { code } = error as { code?: string };
+          if (code === "CCDESK_SESSION_NOT_FOUND") break;
+          // It may still be reading the session's state, which takes it some seconds.
+          if (code !== "CCDESK_BUSY" || Date.now() >= ended) throw error;
+          await new Promise(resolve => setTimeout(resolve, Math.min(1000, this.deps.endMs ?? END_MS)));
+        }
+      }
+      directory.sessions.delete(id);
+      this.remembered.delete(id);
+    }
+    return "ended";
+  }
+  private settled(directory: Directory, done: () => boolean) {
+    return new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (!done() && !directory.connection.closed) return;
+        clearTimeout(timer); directory.changed.delete(check);
+        if (done()) resolve(); else reject(agentError("CCDESK_DISCONNECTED"));
+      };
+      const timer = setTimeout(() => { directory.changed.delete(check); reject(agentError("CCDESK_RUN_ACTIVE", 409)); }, this.deps.endMs ?? END_MS);
+      directory.changed.add(check); check();
     });
   }
 
@@ -104,9 +221,8 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
 
   async listSessions(search = "", cursor?: string) {
     if (cursor) throw agentError("CCDESK_CURSOR_UNSUPPORTED", 400);
-    const connection = await this.connect();
-    const sessions = connection.ready?.sessions ?? [];
-    connection.close();
+    const { connection, sessions: known } = await this.openDirectory();
+    const sessions = [...known.values()];
     // A service that shows each computer only its own sessions shows none to a reader that cannot say which it is.
     if (!connection.device && !sessions.length) throw agentError("CCDESK_CONTROL_UNAVAILABLE", 409);
     if (!this.stopped) this.state = { ...this.state, state: "connected", loadedSessions: { count: sessions.length, hasMore: false },
@@ -169,7 +285,7 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
       this.entries.set(id, created);
       const cached = this.recall(id);
       created.pending = (async () => {
-        const connection = await this.connect();
+        const connection = await this.connectionForWatch();
         if (created.dropped || this.stopped) { connection.close(); throw agentError("CCDESK_DISCONNECTED"); }
         created.connection = connection;
         connection.on("message", (message: CcDeskServerMessage) => this.receive(created, message));
@@ -237,6 +353,7 @@ export class CcDeskAdapter implements AgentAdapter, SessionAdapter {
   async stop() {
     this.stopped = true;
     this.control.stop();
+    this.closeDirectory();
     for (const entry of [...this.entries.values()]) this.drop(entry);
     this.entries.clear();
     this.remembered.clear();
