@@ -11,7 +11,11 @@
 // - The entry with the longest path containing the session's project applies; "/" is for everything else, and
 //   `"line": null` keeps a project's sessions as they are.
 // - `again` (or `line`) is added once more when a file in `now` changed, when one in `later` changed and the session
-//   was last told six hours ago or more, or when the session's context was compacted.
+//   was last told six hours ago or more, or when the session's context was compacted. One text for all three, so it
+//   should not name a single reason.
+// - The service sends this connection the events of the session on screen only. A compaction elsewhere shows as
+//   `prompt.compacted` in that session's record. The next run takes the mark away without a word, so it says nothing
+//   while a run goes on; after one, it means a compaction in that run.
 // - The service refuses a message sent again with the same requestId and another text, so what was added to a
 //   message is kept, also over a restart, and added to it again.
 // - Whether a session then opened the first file of `now` is noted when its tool calls pass by here. That is known
@@ -19,7 +23,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
-export const OPENING_VERSION = 1;
+export const OPENING_VERSION = 2;
 const LATER_MS = 6 * 60 * 60 * 1000;
 const MAX_TEXT = 16_000; // the service's limit for a message
 const MAX_CONFIG = 256 * 1024;
@@ -29,6 +33,8 @@ const MAX_MESSAGES = 200;
 
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === "string" && item) : []);
 const within = (path, root) => root === "/" || path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`);
+// "/compact" or "/review src/a.ts", but not "/Users/me/shot.png what is this?".
+const isCommand = (text) => /^\s*\/[^\s/]+(\s|$)/.test(text);
 const trim = (record, limit) => {
   const keys = Object.keys(record);
   for (const key of keys.slice(0, Math.max(0, keys.length - limit))) delete record[key];
@@ -37,6 +43,8 @@ const trim = (record, limit) => {
 export function createOpenings({ config, state, log = () => {}, now = Date.now }) {
   const projects = new Map(); // sessionId → project path
   const creating = new Map(); // requestId of a session.create → project path
+  const ran = new Map(); // sessionId → its latest run
+  const seen = new Map(); // sessionId → the latest run that was seen to compact, and was dealt with then
   const sending = new Map(); // requestId of a message → what its session has been told once the service takes it
   let kept = null;
 
@@ -93,7 +101,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       const { sessions, messages } = load();
       const add = (line) => (line ? `${text.trimEnd()}\n\n${line}` : text);
       // "/compact" and the like stay whole; and without a session's project there is no telling what applies to it.
-      const entry = text.trimStart().startsWith("/") || !projects.has(sessionId) ? null : entryFor(projects.get(sessionId));
+      const entry = isCommand(text) || !projects.has(sessionId) ? null : entryFor(projects.get(sessionId));
       const next = entry && { id: entry.id, now: digest(entry.now), later: digest(entry.later), at: now() };
       if (Object.hasOwn(messages, requestId)) {
         if (messages[requestId] && next) sending.set(requestId, { sessionId, told: next });
@@ -101,7 +109,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       }
       let line = "";
       if (entry) {
-        const told = [...sending.values()].findLast((item) => item.sessionId === sessionId)?.told ?? sessions[sessionId];
+        const told = [...sending.values()].findLast((item) => item.sessionId === sessionId && !item.waiting)?.told ?? sessions[sessionId];
         const first = !told || told.id !== entry.id;
         if (first || told.stale || told.now !== next.now || (told.later !== next.later && next.at - told.at >= LATER_MS)) {
           const wanted = (!first && typeof entry.again === "string" && entry.again.trim()) || entry.line.trim();
@@ -117,12 +125,25 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
       if (line) log("MobiCodex opening: line added.");
       return add(line);
     },
+    // The message was refused and goes out some time later; until then its session has been told nothing.
+    wait(requestId) {
+      if (sending.has(requestId)) sending.get(requestId).waiting = true;
+    },
     fromWindow(message) {
       if (message?.type === "session.create" && typeof message.projectPath === "string") creating.set(message.requestId, message.projectPath);
     },
     observe(message) {
-      const learn = (session) => { if (session?.id && typeof session.projectPath === "string") projects.set(session.id, session.projectPath); };
       const { sessions } = load();
+      const learn = (session) => {
+        if (!session?.id || typeof session.projectPath !== "string") return;
+        projects.set(session.id, session.projectPath);
+        if (session.activeRun) ran.set(session.id, session.activeRun.id);
+        const told = sessions[session.id];
+        if (!told || told.stale || session.activeRun || session.prompt?.compacted !== true) return;
+        if (seen.has(session.id) && seen.get(session.id) === ran.get(session.id)) return;
+        told.stale = true;
+        save();
+      };
       switch (message?.type) {
         case "ready":
           for (const session of message.sessions ?? []) learn(session);
@@ -132,7 +153,7 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
           learn(message.session);
           break;
         case "session.deleted":
-          projects.delete(message.sessionId);
+          for (const known of [projects, ran, seen]) known.delete(message.sessionId);
           if (sessions[message.sessionId]) { delete sessions[message.sessionId]; save(); }
           break;
         case "response": {
@@ -150,10 +171,12 @@ export function createOpenings({ config, state, log = () => {}, now = Date.now }
           break;
         }
         case "session.event": {
-          const { sessionId, payload } = message.event ?? {};
+          const { sessionId, runId, payload } = message.event ?? {};
           const told = sessions[sessionId];
           if (!told) break;
           if (payload?.type === "native.compact") {
+            ran.set(sessionId, runId);
+            seen.set(sessionId, runId);
             told.stale = true;
             save();
           } else if ((payload?.type === "tool.requested" || payload?.type === "tool.input") && !told.read && typeof payload.input === "string") {

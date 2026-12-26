@@ -53,6 +53,7 @@ export const HOOKS = Object.freeze([
     before: 'if (message.type === "connection.error" && message.client) release = message.client;',
     insert: "mobicodex.observe(message);\n\t\t\t",
   },
+  { name: "giving up", after: 'function fail(message, code = "client_failed") {', insert: "\n\t\t\tmobicodex.ending();" },
   {
     name: "routing",
     replace: "} else if (local.readyState === import_websocket.default.OPEN) {",
