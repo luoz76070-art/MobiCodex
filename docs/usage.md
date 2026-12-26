@@ -301,6 +301,24 @@ dist-apk\mobile-codex-debug.apk
 - Relay/手机自己发起的 turn 已支持 SSE 推送式实时输出、轮询兜底、引导和打断。
 - 手机审批 UI 已完成首版，命令审批已实测通过；文件/权限审批走同一通道，仍需要更多真机场景验证。
 
+## 聊聊
+
+有些事不该直接交给 Agent 做，要先商量。网关可以把手机上的「聊聊」转给电脑上你自己的程序，由它开一个会话来谈。`gateway.json` 的 `discussDir` 是可选配置，写绝对路径或 `~/…`：
+
+```json
+{
+  "discussDir": "~/discuss/requests"
+}
+```
+
+配置后重启网关，手机的事项页底部出现「聊聊」。点一下，事项变成进行中，网关在这个目录写一个文件 `<事项 uid>.json`（只有本人可读），内容是 `{"schemaVersion":1,"uid":"…","createdAt":"…"}`。你的程序要做三件事：
+
+1. 用 `GET /api/work-items/<uid>` 读事项，开一个会话，处理完删掉这个文件。
+2. 用 `PATCH /api/work-items/<uid>` 在 `codeRefs` 里加一条 `session:<agent>/<会话 ID>`，例如 `session:ccdesk/…`。手机上随即出现「进入会话」，会话停下来等你时发通知。
+3. 谈完把结论写回事项的说明，再用 `/actions` 改状态。
+
+在手机上选「重新开一个」时，网关去掉旧的会话引用，再写一次请求文件。正交给 Agent 处理的事项不能聊。网关不开会话，也不带讨论程序。没有写 `discussDir` 时手机不显示这个按钮。旧版网关不认识这一项，会因为配置无效而起不来：先更新网关再写。
+
 ## 知识库问答
 
 网关可以连接本机的知识库检索服务和 OpenAI 兼容的本地模型。`gateway.json` 的 `knowledgeBase` 是可选配置，示例：

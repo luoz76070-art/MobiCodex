@@ -1,6 +1,6 @@
 import type { HandoffAgent, HandoffPreview, HandoffRecord, HandoffRequest, HandoffReceipt, HandoffResolution, HandoffTarget } from '../../../../../shared/handoff';
 import type { ThreadSummary } from '../../app/types';
-import type { WorkItem } from '../../../../../shared/workItem';
+import type { WorkItem, WorkItemResponse } from '../../../../../shared/workItem';
 import { cleanTitle, isDesktopSource } from '../threads/model';
 export type HandoffSend = <T>(route: string, method?: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown) => Promise<T>;
 export const handoffLabels = { sending: '正在发送', submitted: '已提交，等待接收确认', queued: '排队中', delivered: '已送达', unknown: '结果不明', rejected: '未发送 / 已拒绝' };
@@ -45,6 +45,17 @@ export function stateActions(state: WorkItem['state']): StateAction[] {
     { label: '退回', route: 'actions', body: { action: 'return' }, reasonPrompt: '退回原因（会记在事项上）' }];
   if (state === 'returned' || state === 'done') return [{ label: '重新打开', route: 'actions', body: { action: 'reopen' } }];
   return [];
+}
+/** Where 「聊聊」 stands on this card: not offered, can be asked, being opened, taking too long, or in a session. */
+export type DiscussionStage = 'none' | 'ready' | 'opening' | 'late' | 'open';
+export const discussionLateMs = 5 * 60_000;
+export function discussionStage(item: Pick<WorkItem, 'state' | 'currentAttempt' | 'lastTransition'>, discuss: WorkItemResponse['discuss'], now: number): DiscussionStage {
+  if (!discuss) return 'none';
+  if (discuss.session) return 'open';
+  // An agent already works from this card; the gateway refuses to talk it over at the same time.
+  if (['todo', 'in_progress'].includes(item.state) && item.currentAttempt.delivery !== 'none') return 'none';
+  if (item.state !== 'in_progress' || item.lastTransition?.reason !== '聊聊') return 'ready';
+  return now - Date.parse(item.lastTransition.at) > discussionLateMs ? 'late' : 'opening';
 }
 export function stateActionRequest(item: Pick<WorkItem, 'uid' | 'revision'>, action: StateAction, reason: string | null, mutationId: string) {
   return { route: `/api/work-items/${item.uid}/${action.route}`, body: { mutationId, expectedRevision: item.revision, ...action.body, ...(reason ? { reason } : {}) } };

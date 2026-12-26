@@ -1,6 +1,7 @@
 import { ItemHandoff } from '../handoff/ItemHandoff';
+import { ItemDiscussion } from '../handoff/ItemDiscussion';
 import { ItemStateActions } from '../handoff/ItemStateActions';
-import type { HandoffTarget } from '../../../../../shared/handoff';
+import type { SessionTarget } from '../../app/sessionTargets';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImagePlus, Trash2, X } from 'lucide-react';
@@ -17,7 +18,7 @@ import './capture.css';
 
 type CaptureInitialDraft = { key: string; detail: string; files: File[] };
 type TextShareTransaction = { uid: string; mutationId: string; storeId: string | null; title: string; detail: string; posted: boolean; confirmed: boolean };
-type Props = { initialDraft?: CaptureInitialDraft; itemUid?: string | null; onOpenTarget: (target: HandoffTarget) => void; endpoint: string; token: string; scope: string; open: boolean; onClose: () => void };
+type Props = { initialDraft?: CaptureInitialDraft; itemUid?: string | null; onOpenTarget: (target: SessionTarget) => void; endpoint: string; token: string; scope: string; open: boolean; onClose: () => void };
 /** A chosen photo before it is saved; the preview URL lives as long as the tile. */
 function PhotoTile({ file, disabled, onRemove }: { file: File; disabled: boolean; onRemove: () => void }) {
   const [src, setSrc] = useState('');
@@ -40,6 +41,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
   const tx = useRef<CaptureTransaction | TextShareTransaction | null>(null), working = useRef(false), input = useRef<HTMLInputElement | null>(null);
   const pending = useRef<{ kind: 'edit' | 'delete'; uid: string; mutationId: string; expectedRevision: number; title: string; detail: string } | null>(null);
   currentDraft.current = { draftId, detail, writable: !tx.current && !item };
+  const shown = useRef({ item, title, detail }); shown.current = { item, title, detail };
   const voice = useCaptureVoice(`capture:${scope}:${draftId}`, endpoint, token, async (text, record) => {
     const before = currentDraft.current, hash = await voiceDraftHash(before.detail);
     if (currentDraft.current.draftId !== before.draftId || !currentDraft.current.writable) return;
@@ -68,6 +70,12 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     } finally { working.current = false; if (!lifetime.current.signal.aborted) setBusy(false); }
   }
   function show(value: WorkItem) { setItem(value); setTitle(value.title); setDetail(value.detail); setRaw(value.capture?.rawTranscript ?? null); setFiles([]); setImages([]); }
+  /** The computer changed this card: show its new text as well, unless the user is in the middle of editing. */
+  function sync(value: WorkItem) {
+    const now = shown.current;
+    if (now.item?.uid === value.uid && now.title === now.item.title && now.detail === now.item.detail) { setTitle(value.title); setDetail(value.detail); }
+    setItem(value);
+  }
   function reset() { setDraftId(crypto.randomUUID()); setItem(null); setTitle(''); setDetail(''); setRaw(null); setFiles([]); setImages([]); tx.current = null; pending.current = null; textShare.current = false; setNotice(''); setError(''); }
   async function save() {
     if (item) {
@@ -137,7 +145,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
     {open && createPortal(<FullPage label={item ? '事项' : '新建事项'} className="capture-page" onClose={leave}>
       <Page title={item ? '事项' : '新建事项'} subtitle={item ? workItemTabs.find(tab => tab.state === item.state)?.label : '保存后可以再交给 Agent'} onClose={leave}
         action={<button type="button" className="page-button" aria-label={saveLabel} disabled={controlsDisabled || pending.current?.kind === 'delete'} onClick={() => void run(save)}>{busy ? '处理中…' : tx.current ? '重试保存' : '保存'}</button>}
-        footer={!item && <div className="capture-bar">
+        footer={item ? <ItemDiscussion key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked} edited={edited} onItem={sync} onOpenTarget={onOpenTarget} /> : <div className="capture-bar">
           <button type="button" className="icon-button" aria-label="从相册选图" disabled={locked || !connected} onClick={choosePhotos}><ImagePlus size={22} aria-hidden="true" /></button>
           <span>{!locked && connected ? '也可以点麦克风说' : ''}</span>
           {!locked && connected && <VoiceInput capture onCapture={setRaw} endpoint={endpoint} token={token} draft={detail} onDraft={setDetail} scope={`capture:${scope}:${draftId}`} thread={`capture:${draftId}`} recovery={voice} />}
@@ -160,7 +168,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
           <button type="button" className="capture-photo-add" aria-label="再加一张图" disabled={locked || !connected} onClick={choosePhotos}><ImagePlus size={22} aria-hidden="true" /></button></div>}
       </>}
       {raw !== null && <PageCard className="page-details"><details><summary className="page-row"><span className="page-row-main">由语音整理，看原话</span></summary><textarea aria-label="事项原始转写" readOnly value={raw} rows={4} /></details></PageCard>}
-      {item && <PageCard className="handoff-panel"><ItemStateActions item={item} send={api.request} disabled={controlsDisabled || locked} onItem={setItem} /></PageCard>}
+      {item && <PageCard className="handoff-panel"><ItemStateActions item={item} send={api.request} disabled={controlsDisabled || locked} onItem={sync} /></PageCard>}
       {item?.capture?.assetsPurgedAt ? <p className="page-note">图片已按保留期从电脑上清理，文字仍然保留。</p>
         : item && item.assets.length > 0 && <><div className="page-group-title"><h2>图片</h2></div><PageCard>
           {item.capture && <PageRow disabled={controlsDisabled} onClick={() => void run(evidence)}>查看图片预览</PageRow>}
@@ -168,7 +176,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
             const value = await api.image(a.id); setImages([{ id: a.id, src: `data:${value.asset.mimeType};base64,${value.dataBase64}`, label: `${a.fileName}（原图，方向 ${value.asset.orientation}）` }]);
           })}>{a.fileName}</PageRow>)}</PageCard></>}
       {images.map(image => <figure className="capture-image" key={image.id}><img src={image.src} alt={image.label} /><figcaption>{image.label}</figcaption></figure>)}
-      {item && <PageCard className="handoff-panel"><ItemHandoff key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked || edited} onItem={setItem} onOpenTarget={onOpenTarget} />
+      {item && <PageCard className="handoff-panel"><ItemHandoff key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked || edited} onItem={sync} onOpenTarget={onOpenTarget} />
         {edited && <p>交接前请先保存修改。</p>}</PageCard>}
       {tx.current && !tx.current.posted && <button type="button" className="page-button quiet wide" disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
       {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setItem(value.item); setNotice('已刷新版本；你的标题和说明仍保留，请核对后再保存'); })}>刷新版本并核对</button>}

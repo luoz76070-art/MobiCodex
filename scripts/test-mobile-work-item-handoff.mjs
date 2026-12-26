@@ -8,7 +8,7 @@ import ts from 'typescript';
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'work-item-handoff-'));
 test.after(()=>fs.rm(dir,{recursive:true,force:true}));
 await build({stdin:{contents:`export * from './apps/mobile/src/features/handoff/model'; export * from './apps/mobile/src/features/capture/model'; export * from './apps/mobile/src/features/connection/http';`,resolveDir:process.cwd()},outfile:path.join(dir,'model.mjs'),bundle:true,platform:'node',format:'esm',define:{'import.meta.env':'{}'}});
-const {handoffClient,handoffLabels,agentLabels,captureApi,ensureHttpOk,stateActions,stateActionRequest}=await import(path.join(dir,'model.mjs'));
+const {handoffClient,handoffLabels,agentLabels,captureApi,ensureHttpOk,stateActions,stateActionRequest,discussionStage,discussionLateMs}=await import(path.join(dir,'model.mjs'));
 const request=()=>({storeId:crypto.randomUUID(),expectedRevision:1,handoffId:crypto.randomUUID(),target:{agentId:'claude',sessionId:crypto.randomUUID()}});
 const target={agentId:'claude',sessionId:crypto.randomUUID(),title:'已有会话',cwd:'/fixture/project with spaces'};
 const preview={text:'确切文本\n原文保持',attachments:[],target,sendNumber:1,previewHash:'a'.repeat(64)};
@@ -89,6 +89,19 @@ test('resolve posts only the user outcome to the unknown record and maps the not
   await client.resolve('item','id-1','not_received');
   assert.deepEqual(calls[0],['/api/work-items/item/handoffs/id-1/resolve','POST',{outcome:'not_received'}]);
   assert.throws(()=>ensureHttpOk(409,{error:'work_item_handoff_not_unknown'}),/已经有确定结果/);
+});
+test('聊聊 is offered only by a computer that can open sessions and never on a card an agent works from',()=>{
+  const now=Date.now(),card=(state,delivery='none',transition=null)=>({state,currentAttempt:{delivery},lastTransition:transition}),none={session:null};
+  for(const state of ['todo','in_progress','to_verify','done','returned']){
+    assert.equal(discussionStage(card(state),undefined,now),'none');assert.equal(discussionStage(card(state),none,now),'ready');
+    assert.equal(discussionStage(card(state),{session:{agentId:'ccdesk',sessionId:'s'}},now),'open');
+  }
+  for(const state of ['todo','in_progress'])for(const delivery of ['unknown','queued','delivered'])assert.equal(discussionStage(card(state,delivery),none,now),'none');
+  assert.equal(discussionStage(card('to_verify','delivered'),none,now),'ready');
+  const asked=ago=>card('in_progress','none',{reason:'聊聊',at:new Date(now-ago).toISOString()});
+  assert.equal(discussionStage(asked(1000),none,now),'opening');assert.equal(discussionStage(asked(discussionLateMs+1000),none,now),'late');
+  assert.equal(discussionStage({...asked(1000),state:'todo'},none,now),'ready');
+  assert.throws(()=>ensureHttpOk(503,{error:'work_item_discuss_failed'}),/再试一次/);
 });
 test('state actions follow W1: only the user verifies, returns need a reason, todo has none',()=>{
   assert.deepEqual(stateActions('todo'),[]);

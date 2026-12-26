@@ -15,7 +15,6 @@ import { NewThreadProjectPicker } from "../features/threads/NewThreadProjectPick
 import { withoutSessionActivity } from "../features/threads/sessionList";
 import { ThreadRow } from "../features/threads/ThreadRow";
 import { SidebarScrim } from "../features/threads/SidebarScrim";
-import type { HandoffTarget } from '../../../../shared/handoff';
 import { CapturePanel } from '../features/capture/CapturePanel';
 import { Intake, intakeAvailable, shareFiles, shareText, type SharePayload, type ShortcutPayload } from '../features/intake/plugin';
 import { useIntake } from '../features/intake/useIntake';
@@ -296,7 +295,7 @@ export function App() {
       }
     },
   });
-  function openHandoffTarget(target: HandoffTarget) {
+  function openHandoffTarget(target: SessionTarget) {
     enqueue({ kind: "target", target });
   }
   const withdrawTarget = inboxNotice?.withdraw;

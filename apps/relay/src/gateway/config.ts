@@ -39,6 +39,7 @@ const schema = z.object({
   keepAwake: z.boolean().default(true),
   feedback: feedbackConfigSchema.optional(),
   inboxDir: z.string().trim().min(1).refine(isInboxDir).optional(),
+  discussDir: z.string().trim().min(1).refine(isInboxDir).optional(),
   knowledgeBase: knowledgeBaseSchema.optional(),
 }).strict();
 export type ManagedConfig = z.infer<typeof schema>;
