@@ -86,3 +86,10 @@ export async function canvasPreview({ asset, dataBase64 }: { asset: CaptureAsset
   const blob = await new Promise<Blob>((resolve,reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('预览生成失败')), 'image/png'));
   return new File([blob], 'preview.png', { type: 'image/png' });
 }
+/** The card changed on the computer while the user was writing: take the new text and put the lines they added on top. */
+export function rebaseDraft(base: string, draft: string, latest: string) {
+  if (latest === base || draft === latest) return draft;
+  const known = new Set([...base.split('\n'), ...latest.split('\n')].map(line => line.trim()));
+  const mine = draft.split('\n').filter(line => line.trim() && !known.has(line.trim()));
+  return mine.length ? `${mine.join('\n')}\n\n${latest}` : latest;
+}

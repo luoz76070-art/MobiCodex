@@ -10,6 +10,10 @@
 .handoff-panel .handoff-resolve { flex: 1 0 100%; display: flex; gap: var(--space-8); }
 .handoff-resolve > button { flex: 1 1 0; }
 .handoff-signal { color: var(--signal); }
+.item-discussion { display: grid; gap: var(--space-8); }
+.item-discussion > p { margin: 0; color: var(--muted); font-size: var(--font-size-13); text-align: center; }
+.item-discussion .text-action { min-height: 44px; padding: 0 var(--space-4); border: 0; background: none; color: var(--muted); text-decoration: underline; }
+.item-discussion > .error { color: var(--danger); }
 .handoff-actions.item-state-actions { margin: 0; }
 .item-state-actions > button { flex: 1 1 0; }
 .item-state-note { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: var(--font-size-13); }

@@ -120,7 +120,9 @@ const handoffErrors: Record<string, string> = {
   work_item_handoff_capacity: '交接记录容量已满，无法新增发送；已有记录不会被删除。',
   work_item_handoff_id_conflict: '交接标识与之前的请求冲突，请查询已有结果。',
   work_item_handoff_not_unknown: '这次交接已经有确定结果，请刷新后查看。',
-  work_item_revision_conflict: '事项已变化，请保存并重新预览。',
+  work_item_revision_conflict: '事项刚有变化，请看过最新内容再试一次。',
+  work_item_discuss_unavailable: '这台电脑没有装讨论程序。',
+  work_item_discuss_failed: '电脑没能记下这次请求，请再试一次。',
   work_item_asset_unavailable: '附件已损坏或不可用，尚未发送，请检查电脑上的原文件。',
 };
 const voiceErrors: Record<string, string> = {

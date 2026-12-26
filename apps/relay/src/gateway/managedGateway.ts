@@ -29,7 +29,7 @@ export async function startManagedGateway(input: ManagedConfig, dataDirectory?: 
   });
   const app = await createRelayServer({
     config: { host: "127.0.0.1", port: config.port, token: config.token, codexHome: config.codexHome, defaultCwd: config.workspace, dataDirectory, desktopTransport: "native", opencode: config.opencode, claude: config.claude, deepseek: config.deepseek, ccdesk: config.ccdesk,
-      claudeCli: config.claudeCli, keepAwake: config.keepAwake, feedback: config.feedback, inboxDir: config.inboxDir,
+      claudeCli: config.claudeCli, keepAwake: config.keepAwake, feedback: config.feedback, inboxDir: config.inboxDir, discussDir: config.discussDir,
       knowledgeBase: config.knowledgeBase,
       feedbackHide: [config.managerKey, config.tunnel?.relaySecret, hostOf(config.tunnel?.brokerUrl), hostOf(config.publicEndpoint)].filter((value): value is string => Boolean(value)) },
     logger: false,

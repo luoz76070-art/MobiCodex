@@ -12,6 +12,7 @@
 .app-page-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--space-12); padding: var(--space-4) var(--space-12) var(--space-24); }
 .app-page-content > * { flex-shrink: 0; }
 .app-page-footer { flex: none; padding: var(--space-8) var(--space-12) var(--space-12); }
+.app-page-footer:empty { display: none; }
 
 .page-button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-8); padding: 0 var(--space-16); border: 0; border-radius: var(--radius-12); background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; }
 .app-page-header > .page-button { flex: none; min-height: 44px; font-size: var(--font-size-15); }

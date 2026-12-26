@@ -245,7 +245,7 @@ function captureDriver(initialDraft, extra = {}, failFirst = false) {
     },
     async get(uid) { return { storeId: 'fixture-store', item: stored.get(uid) ?? { uid, title: '已有标题', detail: '已有说明', state: 'todo', revision: 1, assets: [], currentAttempt: { delivery: 'none' } } }; },
   };
-  const ports = { VoiceInput: 'voice', ItemHandoff: 'handoff', ItemStateActions: 'state-actions', useDeviceRevoked: () => false, deviceRevokedMessage: 'revoked',
+  const ports = { VoiceInput: 'voice', ItemHandoff: 'handoff', ItemDiscussion: 'discussion', ItemStateActions: 'state-actions', useDeviceRevoked: () => false, deviceRevokedMessage: 'revoked',
     captureApi: () => client, useCaptureVoice: () => ({}), voiceDraftHash: async () => '', canvasPreview() {}, captureTransaction() { assert.fail('text share must not masquerade as voice/image'); } };
   return { ...componentDriver(capture, 'CapturePanel', ports, { endpoint: 'synthetic', token: 'synthetic', scope: 'fixture', open: true, initialDraft, onClose() {}, onOpenTarget() {}, ...extra }), calls };
 }

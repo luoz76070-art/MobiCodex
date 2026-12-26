@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { LastTurn } from '../../../../shared/lastTurn.js';
 import type { WorkItem, WorkItemAttempt, WorkItemState } from '../../../../shared/workItem.js';
+import { withoutDiscussion } from './discussion.js';
 import { attemptSchema, lastTurnSchema, workItemError } from './schema.js';
 
-export type UserAction = 'start' | 'review' | 'return' | 'reopen';
+export type UserAction = 'start' | 'review' | 'return' | 'reopen' | 'discuss';
 export type InternalBinding = Pick<WorkItemAttempt, 'attemptId' | 'channel' | 'agentId' | 'sessionId' | 'turnId'>;
 export function newAttempt(): WorkItemAttempt {
   return { attemptId: randomUUID(), channel: null, agentId: null, sessionId: null, cwd: null, clientMessageId: null,
@@ -13,6 +14,13 @@ function move(item: WorkItem, to: WorkItemState, actor: 'user' | 'system' | 'age
   return { ...item, state: to, lastTransition: { from: item.state, to, actor, at, reason } };
 }
 export function userAction(item: WorkItem, action: UserAction, at: string, reason: string | null = null): WorkItem {
+  if (action === 'discuss') {
+    // Any card can be talked over again, except one whose handoff is still open: an agent is working from it.
+    const open = ['todo', 'in_progress'].includes(item.state);
+    if (open && item.currentAttempt.delivery === 'unknown') throw workItemError('work_item_delivery_unknown');
+    if (open && item.currentAttempt.delivery !== 'none') throw workItemError('work_item_transition_invalid');
+    return { ...move(item, 'in_progress', 'user', at, reason), codeRefs: withoutDiscussion(item.codeRefs), ...(open ? {} : { currentAttempt: newAttempt() }) };
+  }
   const allowed = action === 'start' ? item.state === 'todo' : action === 'review' ? item.state === 'in_progress'
     : action === 'return' ? ['todo', 'in_progress', 'to_verify'].includes(item.state)
     : action === 'reopen' ? ['returned', 'done'].includes(item.state) : false;

@@ -30,6 +30,8 @@ export type RelayConfig = {
   retentionDays?: number;
   /** Share inbox directory (absolute or `~/…`); defaults to `<dataDirectory>/inbox`, else `<defaultCwd>/.mobile-codex/inbox`. */
   inboxDir?: string;
+  /** Where 「聊聊」 requests are left for a local program that opens discussion sessions; without it the phone shows no such button. */
+  discussDir?: string;
   knowledgeBase?: KnowledgeBaseConfig;
 };
 

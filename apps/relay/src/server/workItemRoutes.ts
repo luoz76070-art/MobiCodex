@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { discussionSession, requestDiscussion, type DiscussionSession } from '../workItems/discussion.js';
 import { HandoffService } from '../workItems/handoffService.js';
 import { WorkItemProgress } from '../workItems/progress.js';
 import { handoffRequest, handoffResolve, handoffSubmit } from '../workItems/handoffSchema.js';
@@ -10,12 +11,13 @@ import type { PassThrough } from 'node:stream';
 import { z } from 'zod';
 import type { DeviceRegistry } from './devices.js';
 import { createEventStream } from './eventStream.js';
+import type { WorkItemResponse } from '../../../../shared/workItem.js';
 import { CaptureAssetStore } from '../capture/store.js';
 import { WorkItemStore } from '../workItems/store.js';
 import { deleteFromInbox, inboxLimits, inboxListLimits, inboxRequestSchema, listInbox, saveToInbox } from '../inbox/inbox.js';
 import { bytes, captureSchema, fieldsSchema, limits, mutationSchema, stateSchema, uuid, workItemError } from '../workItems/schema.js';
 
-export function createWorkItemRoutes(context: { inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
+export function createWorkItemRoutes(context: { discuss?: { dir: string; onSession: (owner: string, session: DiscussionSession) => void }; inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
   streams: Set<PassThrough>; deviceStreams: Map<string, Set<PassThrough>> }) {
   const { owners, devices, streams, deviceStreams } = context;
   let pending: Promise<WorkItemStore> | undefined;
@@ -25,6 +27,7 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
   let retentionTimer: ReturnType<typeof setInterval> | undefined, stopped = false;
   const store = () => pending ??= WorkItemStore.open(context.root, captures).then(opened => {
     progress.attach(opened);
+    if (context.discuss) opened.subscribe(event => announce(opened, event.uid));
     if (!stopped && !retentionTimer) {
       // W6: purge expired card images and abandoned uploads now and every 6 hours.
       const sweep = () => void opened.retention(Date.now(), context.retentionDays ?? 30).catch(() => {});
@@ -32,6 +35,18 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
     }
     return opened;
   });
+  // Who asked to talk a card over and has not been given the session yet; kept in memory, only a notification depends on it.
+  const asked = new Map<string, string>();
+  function announce(opened: WorkItemStore, uid: string) {
+    const owner = asked.get(uid);
+    if (!owner) return;
+    let session: DiscussionSession | null = null;
+    try { session = discussionSession(opened.get(uid).item.codeRefs); } catch { asked.delete(uid); return; }
+    if (!session) return;
+    asked.delete(uid);
+    if (devices.has(owner)) context.discuss?.onSession(owner, session);
+  }
+  const withDiscussion = (value: WorkItemResponse): WorkItemResponse => context.discuss ? { ...value, discuss: { session: discussionSession(value.item.codeRefs) } } : value;
   // Resume progress tracking after a relay restart, without creating a store for workspaces that never used work items.
   if (context.openHandoff) void fs.access(path.join(context.root, '.mobile-codex', 'work-items.json')).then(() => store()).catch(() => {});
   const handoffs = new HandoffService(context.root, captures, store, openHandoff);
@@ -113,7 +128,7 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
           const query = z.object({ source: z.literal('capture').optional(), state: stateSchema.optional(), cursor: z.string().max(1024).optional(), limit: z.coerce.number().int().min(1).max(50).default(50) }).strict().parse(request.query);
           return (await store()).list(query.state, query.cursor, query.limit, query.source === 'capture');
         });
-        routes.get('/api/work-items/:uid', async request => (await store()).get(z.object({ uid: uuid }).parse(request.params).uid));
+        routes.get('/api/work-items/:uid', async request => withDiscussion((await store()).get(z.object({ uid: uuid }).parse(request.params).uid)));
         routes.post('/api/work-items', { bodyLimit: limits.itemBytes }, async request => {
           const { uid: id, mutationId, expectedRevision, capture, storeId, ...fields } = fieldsSchema.extend({ capture: captureSchema.optional(), storeId: uuid.optional(), uid: uuid, ...mutationSchema.shape }).strict().parse(request.body);
           if (capture && storeId !== (await store()).info().storeId) throw workItemError('work_item_store_changed');
@@ -139,6 +154,16 @@ export function createWorkItemRoutes(context: { inbox?: { dir: string; computerN
           const { action, reason, ...mutation } = mutationSchema.extend({ action: z.enum(['start', 'review', 'return', 'reopen']), reason: bytes(1024).optional() }).strict().parse(request.body);
           if (action === 'return' && !reason?.trim()) throw workItemError('work_item_reason_required', 400);
           return (await store()).action(id, action, reason ?? null, mutation, owners.get(request)!, guard(request));
+        });
+        // The file is written after the card moved: a failed write is reported, and asking again writes it again.
+        routes.post('/api/work-items/:uid/discuss', { bodyLimit: 4096 }, async request => {
+          if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
+          const { uid: id } = z.object({ uid: uuid }).parse(request.params), owner = owners.get(request)!;
+          const value = await (await store()).action(id, 'discuss', '聊聊', mutationSchema.strict().parse(request.body), owner, guard(request));
+          if (asked.size >= 256) asked.delete(asked.keys().next().value!);
+          asked.set(id, owner);
+          await requestDiscussion(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_failed', 503); });
+          return withDiscussion(value);
         });
         // Only this authenticated, explicit user decision can enter done.
         routes.post('/api/work-items/:uid/verify', { bodyLimit: 4096 }, async request => {

@@ -10,7 +10,7 @@ import { inlineParts, pageParts } from './helpers/page-parts.mjs';
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'mobile-capture-'));
 test.after(()=>fs.rm(temp,{recursive:true,force:true}));
 await build({stdin:{contents:`export * from './apps/mobile/src/features/capture/model'; export * from './apps/mobile/src/features/voice/model'; export * from './apps/mobile/src/features/voice/recovery'; export * from './apps/mobile/src/features/connection/authorization';`,resolveDir:process.cwd()},outfile:path.join(temp,'model.mjs'),bundle:true,platform:'node',format:'esm',define:{'import.meta.env':'{}'}});
-const {captureTitle,captureTransaction,captureClient,captureApi,canvasPreview,mergeVoiceDraft,voiceError,voiceDraftHash}=await import(path.join(temp,'model.mjs'));
+const {captureTitle,rebaseDraft,captureTransaction,captureClient,captureApi,canvasPreview,mergeVoiceDraft,voiceError,voiceDraftHash}=await import(path.join(temp,'model.mjs'));
 const tick=()=>new Promise(r=>setImmediate(r));
 async function until(check){for(let i=0;i<100;i++){if(check())return;await tick();}assert.fail('condition not reached');}
 const file=()=>new File(['fixture'],'screenshot.png',{type:'image/png'});
@@ -117,8 +117,8 @@ function panelDriver(client){
   const useEffect=(fn,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>v!==old.deps[j]))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:fn()};});};
   const h=inlineParts((type,props,...children)=>({type,props:{...props,children}})),parts=pageParts(h);
   const document={body:{},activeElement:null},window={addEventListener(){},removeEventListener(){},confirm:()=>true};
-  const factory=new Function('useEffect','useMemo','useRef','useState','createPortal','VoiceInput','useDeviceRevoked','deviceRevokedMessage','captureApi','canvasPreview','captureTransaction','useCaptureVoice','voiceDraftHash','document','window','navigator','h','Fragment','ItemHandoff','ItemStateActions','workItemTabs','ImagePlus','Trash2','X',...Object.keys(parts),panelJs+';return CapturePanel');
-  const component=factory(useEffect,useMemo,useRef,useState,v=>v,'voice',()=>revoked,'此设备已被撤销，请重新配对',()=>client,async()=>file(),captureTransaction,()=>({}),voiceDraftHash,document,window,{onLine:true},h,'fragment','handoff','state-actions',[{state:'todo',label:'待处理'}],'icon','icon','icon',...Object.values(parts));
+  const factory=new Function('useEffect','useMemo','useRef','useState','createPortal','VoiceInput','useDeviceRevoked','deviceRevokedMessage','captureApi','canvasPreview','rebaseDraft','captureTransaction','useCaptureVoice','voiceDraftHash','document','window','navigator','h','Fragment','ItemHandoff','ItemDiscussion','ItemStateActions','workItemTabs','ImagePlus','Trash2','X',...Object.keys(parts),panelJs+';return CapturePanel');
+  const component=factory(useEffect,useMemo,useRef,useState,v=>v,'voice',()=>revoked,'此设备已被撤销，请重新配对',()=>client,async()=>file(),rebaseDraft,captureTransaction,()=>({}),voiceDraftHash,document,window,{onLine:true},h,'fragment','handoff','discussion','state-actions',[{state:'todo',label:'待处理'}],'icon','icon','icon',...Object.values(parts));
   function render(){do{dirty=false;cursor=0;tree=component(props);for(const fn of effects.splice(0))fn();}while(dirty);return tree;}
   const nodes=n=>Array.isArray(n)?n.flatMap(nodes):n&&typeof n==='object'?[n,...nodes(n.props?.children)]:[];
   const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props.children):n??'';
@@ -138,6 +138,24 @@ test('panel selects photos, creates, edits and deletes saved capture cards throu
   driver.edit('事项说明','编辑后');driver.click('保存修改');await until(()=>driver.text().includes('修改已保存'));
   assert.equal(f.calls.find(c=>c.method==='PATCH').body.expectedRevision,1);
   driver.click('删除事项');await until(()=>driver.text().includes('捕获卡已删除'));assert.equal(f.calls.find(c=>c.method==='DELETE').body.expectedRevision,2);
+});
+test('a card the computer changed is shown at once, but never slips under an edit in progress',async t=>{
+  const f=server(),client=captureClient(f.send),save=client.save.bind(client);client.save=(tx,preview)=>save(tx,preview,async file=>file.text());
+  const driver=panelDriver(client);t.after(()=>driver.stop());driver.render();driver.select([file()]);driver.edit('事项标题','截图记录');driver.edit('事项说明','第一版');
+  driver.click('保存事项');await until(()=>driver.text().includes('事项已保存'));
+  const card=()=>driver.nodes().find(n=>n.type==='state-actions').props,detail=()=>driver.nodes().find(n=>n.props?.['aria-label']==='事项说明').props.value;
+  const arrives=fields=>{card().onItem({...card().item,revision:card().item.revision+1,...fields});driver.render();};
+  arrives({detail:'结论：好'});assert.equal(detail(),'结论：好');assert.equal(card().item.revision,2);
+  driver.edit('事项说明','结论：好，我补一句');
+  arrives({state:'in_progress'});assert.equal(card().item.state,'in_progress');assert.equal(card().item.revision,3);assert.equal(detail(),'结论：好，我补一句');
+  arrives({detail:'结论：更好',state:'to_verify'});assert.equal(card().item.revision,3);assert.equal(detail(),'结论：好，我补一句');
+  driver.click('保存修改');await until(()=>f.calls.some(c=>c.method==='PATCH'));assert.equal(f.calls.find(c=>c.method==='PATCH').body.expectedRevision,3);
+});
+test('refreshing after a conflict shows what the computer wrote with the lines the user added on top',()=>{
+  assert.equal(rebaseDraft('原文','我补一句\n原文','结论：好\n\n原文'),'我补一句\n\n结论：好\n\n原文');
+  assert.equal(rebaseDraft('原文','原文','结论：好'),'结论：好');
+  assert.equal(rebaseDraft('原文','我改过的','原文'),'我改过的');
+  assert.equal(rebaseDraft('甲\n乙','甲','甲\n乙\n丙'),'甲\n乙\n丙');
 });
 test('panel retains frozen transaction on create timeout and only retries the same item',async t=>{
   const f=server({failAt:'create'}),client=captureClient(f.send),save=client.save.bind(client);client.save=(tx,preview)=>save(tx,preview,async f=>f.text());

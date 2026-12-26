@@ -105,7 +105,7 @@ export async function createRelayServer(options: RelayServerOptions = {}) {
   const captures = new CaptureAssetStore(config.defaultCwd);
   const computerName = createComputerName(options.gateway?.displayName);
   const inboxDir = resolveInboxDir(config.inboxDir, config.dataDirectory ? path.join(config.dataDirectory, "inbox") : path.join(config.defaultCwd, ".mobile-codex", "inbox"));
-  const workItemRoutes = createWorkItemRoutes({ inbox: { dir: inboxDir, computerName }, retentionDays: config.retentionDays, root: config.defaultCwd, captures, owners, devices, streams, deviceStreams, openHandoff: openHandoffTarget({ gateway: agentGateway, desktop: desktopControl, codex: store }) });
+  const workItemRoutes = createWorkItemRoutes({ inbox: { dir: inboxDir, computerName }, discuss: config.discussDir ? { dir: resolveInboxDir(config.discussDir, ""), onSession: (owner, session) => attention.watch(owner, { source: "agent", ...session }) } : undefined, retentionDays: config.retentionDays, root: config.defaultCwd, captures, owners, devices, streams, deviceStreams, openHandoff: openHandoffTarget({ gateway: agentGateway, desktop: desktopControl, codex: store }) });
   // A route may still await its upstream's first frame before reply.send(stream).
   // Cancel adapters before HTTP drain, otherwise onClose cannot release that wait.
   app.addHook("preClose", async () => { sessionSurvey.stop(); await awakeMonitor.stop(); voice.stop(); attention.stop(); workItemRoutes.cancelHandoffs(); for (const stream of streams) stream.destroy(); await Promise.all([agentGateway.stop(), desktopControl.messageQueue?.stop()]); });

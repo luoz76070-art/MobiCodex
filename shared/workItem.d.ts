@@ -27,5 +27,9 @@ export type WorkItem = {
   lastTransition: { from: WorkItemState; to: WorkItemState; actor: 'user' | 'system' | 'agent'; at: string; reason: string | null } | null;
 };
 export type WorkItemSummary = Pick<WorkItem, 'uid' | 'revision' | 'kind' | 'title' | 'state' | 'createdAt' | 'updatedAt'>;
-export type WorkItemResponse = { item: WorkItem; storeId: string; storeRevision: number };
+export type WorkItemResponse = {
+  item: WorkItem; storeId: string; storeRevision: number;
+  /** Only from a computer that can open discussion sessions (`discussDir`): the session this card is talked over in, if any. */
+  discuss?: { session: { agentId: string; sessionId: string } | null };
+};
 export type WorkItemChange = { uid: string; revision: number; storeRevision: number; deleted?: true };
