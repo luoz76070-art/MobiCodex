@@ -12,7 +12,7 @@ import { voiceDraftHash } from '../voice/recovery';
 import { VoiceInput } from '../voice/VoiceInput';
 import { useDeviceRevoked } from '../connection/useDeviceRevoked';
 import { deviceRevokedMessage } from '../connection/authorization';
-import { captureApi, canvasPreview, captureTransaction, type CaptureTransaction } from './model';
+import { captureApi, canvasPreview, captureTransaction, rebaseDraft, type CaptureTransaction } from './model';
 import { useCaptureVoice } from './useCaptureVoice';
 import './capture.css';
 
@@ -185,7 +185,7 @@ export function CapturePanel({ initialDraft, itemUid = null, endpoint, token, sc
       {item && <PageCard className="handoff-panel"><ItemHandoff key={item.uid} item={item} send={api.request} disabled={controlsDisabled || locked || edited} onItem={sync} onOpenTarget={onOpenTarget} />
         {edited && <p>交接前请先保存修改。</p>}</PageCard>}
       {tx.current && !tx.current.posted && <button type="button" className="page-button quiet wide" disabled={busy} onClick={() => { tx.current = null; setError(''); }}>返回编辑</button>}
-      {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setItem(value.item); setNotice('已刷新版本；你的标题和说明仍保留，请核对后再保存'); })}>刷新版本并核对</button>}
+      {pending.current && item && <button type="button" className="page-button quiet wide" disabled={controlsDisabled} onClick={() => void run(async () => { const value = await api.get(item.uid); pending.current = null; setDetail(rebaseDraft(item.detail, detail, value.item.detail)); if (title === item.title) setTitle(value.item.title); setItem(value.item); setNotice(value.item.detail === item.detail ? '已刷新版本；你的标题和说明仍保留，请核对后再保存' : '已换成电脑上的最新内容，你新写的几行放在最前面，请核对后再保存'); })}>刷新版本并核对</button>}
       {item && !tx.current && <button type="button" className="page-button quiet wide" disabled={busy || Boolean(pending.current)} onClick={reset}>新建另一张</button>}
       {item?.capture && item.everDispatched && <p className="page-note">已交给 Agent，删除会让对方读不到图片，所以不能删除。</p>}
       {item?.capture && !item.everDispatched && item.state === 'todo' && item.currentAttempt.delivery === 'none' && <button type="button" className="page-button danger wide" aria-label="删除事项" disabled={controlsDisabled || pending.current?.kind === 'edit'} onClick={() => { if (pending.current?.kind === 'delete' || window.confirm('删除这张尚未派发的捕获卡？')) void run(remove); }}><Trash2 size={18} aria-hidden="true" />删除事项</button>}
