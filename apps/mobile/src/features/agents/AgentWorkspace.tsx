@@ -33,7 +33,7 @@ import { writeClipboard } from "../../shared/clipboard";
 import { AgentSessionControls } from "./AgentSessionControls";
 import { AgentQuestions } from "./AgentQuestions";
 import { AgentQueue } from "./AgentQueue";
-import { agentDelivery, agentHistoryWindow, loadAgentDrafts, loadPendingAgentDraft, savePendingAgentDraft, reconcileAgentDraft, saveAgentDrafts, verifyAgentSnapshot, type PendingAgentDraft } from "./runtime";
+import { agentDelivery, agentHistoryWindow, loadAgentDrafts, loadAgentSessions, saveAgentSessions, loadPendingAgentDraft, savePendingAgentDraft, reconcileAgentDraft, saveAgentDrafts, verifyAgentSnapshot, type PendingAgentDraft } from "./runtime";
 import type { AgentDelivery, AgentPermission, AgentSession, AgentSessionSnapshot } from "./types";
 import { groupByProject, projectGroupLabel, sessionInRange, sessionListRefreshMs } from "../threads/model";
 import { ProjectGroups } from "../threads/ProjectGroups";
@@ -142,13 +142,15 @@ export default function AgentWorkspace({ navigation, onNavigate, onOpenAgents, o
   async function loadSessions(target: Agent, append = false, selectedRange = range, silent = false) {
     if (silent && controller.current) return;
     if (target.enabled === false) { setSessions([]); setCursor(null); setListError(""); return; }
-    const request = begin(silent);
+    const request = begin(silent), whole = !append && !query.trim() && selectedRange === "recent";
     if (!silent) setListError("");
+    if (whole) setSessions(current => current.length ? current : loadAgentSessions(scope, target.id));
     try {
       const params = new URLSearchParams({ ...(query.trim() ? { search: query.trim() } : {}), ...(append && cursor ? { cursor } : {}), ...(target.id === "deepseek" ? { range: selectedRange } : {}) });
       const data = await apiGet<{ sessions: AgentSession[]; cursor: string | null }>(buildUrl(endpoint, `/api/agents/${target.id}/sessions?${params}`), token, request.signal);
       if (request.id !== requestId.current) return;
       if (!Array.isArray(data.sessions)) throw new Error("invalid sessions");
+      if (whole) saveAgentSessions(scope, target.id, data.sessions);
       setSessions(current => {
         if (!append && !silent) return data.sessions;
         const merged = mergeSessionList(current, data.sessions, silent, item =>

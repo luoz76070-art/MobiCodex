@@ -1,5 +1,6 @@
 import { readActivityEvidence } from "../chat/sessionStatusModel";
-import type { AgentDelivery, AgentSessionSnapshot } from "./types";
+import type { AgentDelivery, AgentSession, AgentSessionSnapshot } from "./types";
+import { withoutSessionActivity } from "../threads/sessionList";
 import type { CodexMessage } from "../../app/types";
 import { validLastTurn } from "../chat/lastTurn";
 
@@ -82,6 +83,17 @@ export function savePendingAgentDraft(scope: string, session: string, pending: P
   catch { return false; }
 }
 
+/** The list as last seen, so that opening it shows something while the computer is asked; whether a session runs is not kept. */
+const agentSessionsKey = (scope: string, agentId: string) => `mobileCodexAgentSessionsV1:${scope}:${agentId}`;
+export function loadAgentSessions(scope: string, agentId: string): AgentSession[] {
+  try {
+    const rows: unknown = JSON.parse(localStorage.getItem(agentSessionsKey(scope, agentId)) ?? "[]");
+    return Array.isArray(rows) ? rows.filter((row): row is AgentSession => ["id", "title", "directory", "updatedAt"].every(name => typeof row?.[name] === "string")).slice(0, 60).map(withoutSessionActivity) : [];
+  } catch { return []; }
+}
+export function saveAgentSessions(scope: string, agentId: string, sessions: AgentSession[]) {
+  try { localStorage.setItem(agentSessionsKey(scope, agentId), JSON.stringify(sessions.slice(0, 60).map(withoutSessionActivity))); } catch { /* Only a head start. */ }
+}
 export function loadAgentView(scope: string): { agentId: string; sessionId: string | null } | null {
   try {
     const raw = localStorage.getItem(`mobileCodexAgentViewV1:${scope}`) ?? "null";

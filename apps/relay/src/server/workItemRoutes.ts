@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { discussionSession, requestDiscussion, type DiscussionSession } from '../workItems/discussion.js';
+import { discussionAbout, discussionSession, parseDiscussionSession, requestDiscussion, type DiscussionSession } from '../workItems/discussion.js';
+import type { SessionAdapter } from '../agents/sessions.js';
 import { HandoffService } from '../workItems/handoffService.js';
 import { WorkItemProgress } from '../workItems/progress.js';
 import { handoffRequest, handoffResolve, handoffSubmit } from '../workItems/handoffSchema.js';
@@ -13,11 +14,11 @@ import type { DeviceRegistry } from './devices.js';
 import { createEventStream } from './eventStream.js';
 import type { WorkItemResponse } from '../../../../shared/workItem.js';
 import { CaptureAssetStore } from '../capture/store.js';
-import { WorkItemStore } from '../workItems/store.js';
+import { assertRemovable, WorkItemStore } from '../workItems/store.js';
 import { deleteFromInbox, inboxLimits, inboxListLimits, inboxRequestSchema, listInbox, saveToInbox } from '../inbox/inbox.js';
 import { bytes, captureSchema, fieldsSchema, limits, mutationSchema, stateSchema, uuid, workItemError } from '../workItems/schema.js';
 
-export function createWorkItemRoutes(context: { discuss?: { dir: string; onSession: (owner: string, session: DiscussionSession) => void }; inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
+export function createWorkItemRoutes(context: { discuss?: { dir: string; onSession: (owner: string, session: DiscussionSession) => void; sessions: (agentId: string) => Pick<SessionAdapter, 'endSession'> & Partial<Pick<SessionAdapter, 'listSessions'>> }; inbox?: { dir: string; computerName: () => Promise<string> }; retentionDays?: number; openHandoff?: OpenHandoffTarget; root: string; captures?: CaptureAssetStore; owners: WeakMap<FastifyRequest, string>; devices: DeviceRegistry;
   streams: Set<PassThrough>; deviceStreams: Map<string, Set<PassThrough>> }) {
   const { owners, devices, streams, deviceStreams } = context;
   let pending: Promise<WorkItemStore> | undefined;
@@ -46,7 +47,23 @@ export function createWorkItemRoutes(context: { discuss?: { dir: string; onSessi
     asked.delete(uid);
     if (devices.has(owner)) context.discuss?.onSession(owner, session);
   }
-  const withDiscussion = (value: WorkItemResponse): WorkItemResponse => context.discuss ? { ...value, discuss: { session: discussionSession(value.item.codeRefs) } } : value;
+  const withDiscussion = (value: WorkItemResponse): WorkItemResponse => context.discuss ? { ...value, discuss: { session: discussionSession(value.item.codeRefs), manage: true } } : value;
+  /** Every session a card was talked over in, with the agent it belongs to. */
+  async function discussionSessions(uid: string, codeRefs: string[], about: Awaited<ReturnType<typeof discussionAbout>>) {
+    const found = new Map<string, DiscussionSession>(), current = discussionSession(codeRefs);
+    for (const session of [...about.sessions.map(parseDiscussionSession), ...(current ? [current] : [])]) found.set(`${session.agentId}/${session.sessionId}`, session);
+    // One that has just been opened has not said so yet; it is known by its folder.
+    if (about.folders.length) {
+      const listed = await context.discuss!.sessions('ccdesk').listSessions?.();
+      for (const session of listed?.sessions ?? []) if (about.folders.includes(session.directory)) found.set(`ccdesk/${session.id}`, { agentId: 'ccdesk', sessionId: session.id });
+    }
+    return [...found.values()];
+  }
+  async function endSession({ agentId, sessionId }: DiscussionSession, remove: boolean) {
+    const adapter = context.discuss!.sessions(agentId);
+    if (!adapter.endSession) throw workItemError('work_item_discuss_session_failed', 409);
+    await adapter.endSession(sessionId, { remove });
+  }
   // Resume progress tracking after a relay restart, without creating a store for workspaces that never used work items.
   if (context.openHandoff) void fs.access(path.join(context.root, '.mobile-codex', 'work-items.json')).then(() => store()).catch(() => {});
   const handoffs = new HandoffService(context.root, captures, store, openHandoff);
@@ -164,6 +181,49 @@ export function createWorkItemRoutes(context: { discuss?: { dir: string; onSessi
           asked.set(id, owner);
           await requestDiscussion(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_failed', 503); });
           return withDiscussion(value);
+        });
+        routes.get('/api/work-items/:uid/discuss', async request => {
+          if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
+          const { uid: id } = z.object({ uid: uuid }).parse(request.params);
+          const { item } = (await store()).get(id);
+          const { removes, keeps, note, sessions } = await discussionAbout(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_unreadable', 503); });
+          return { sessions: new Set([...sessions, ...item.codeRefs.map(ref => discussionSession([ref])).filter(value => value !== null).map(value => `${value.agentId}/${value.sessionId}`)]).size, removes, keeps, note };
+        });
+        // The card is taken back first: whatever else fails, the session finds that out the next time it looks.
+        routes.post('/api/work-items/:uid/discuss/stop', { bodyLimit: 1024 }, async request => {
+          if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
+          z.object({}).strict().parse(request.body);
+          const { uid: id } = z.object({ uid: uuid }).parse(request.params), owner = owners.get(request)!, opened = await store();
+          asked.delete(id);
+          for (let tries = 0; ; tries++) {
+            const { item } = opened.get(id);
+            assertRemovable(item);
+            if (['returned', 'done'].includes(item.state)) break;
+            try { await opened.action(id, 'return', '不做了', { mutationId: randomUUID(), expectedRevision: item.revision }, owner, guard(request)); break; }
+            catch (error) { if ((error as Error).message !== 'work_item_revision_conflict' || tries >= 5) throw error; } // the session wrote to it just now
+          }
+          await requestDiscussion(context.discuss.dir, id, { action: 'stop' }).catch(() => { throw workItemError('work_item_discuss_failed', 503); });
+          let stopped = true;
+          try {
+            const about = await discussionAbout(context.discuss.dir, id);
+            for (const session of await discussionSessions(id, opened.get(id).item.codeRefs, about)) await endSession(session, false).catch(() => { stopped = false; });
+          } catch { stopped = false; }
+          return { ...withDiscussion(opened.get(id)), stopped };
+        });
+        // Sessions go first, because only they can refuse; the card goes last, so that until then all of it can be asked again.
+        routes.post('/api/work-items/:uid/discuss/delete', { bodyLimit: 1024 }, async request => {
+          if (!context.discuss) throw workItemError('work_item_discuss_unavailable', 404);
+          const { note } = z.object({ note: z.boolean() }).strict().parse(request.body);
+          const { uid: id } = z.object({ uid: uuid }).parse(request.params), opened = await store();
+          guard(request)();
+          const { item } = opened.get(id);
+          assertRemovable(item);
+          const about = await discussionAbout(context.discuss.dir, id).catch(() => { throw workItemError('work_item_discuss_unreadable', 503); });
+          try { for (const session of await discussionSessions(id, item.codeRefs, about)) await endSession(session, true); }
+          catch { throw workItemError('work_item_discuss_session_failed', 409); }
+          asked.delete(id);
+          await requestDiscussion(context.discuss.dir, id, { action: 'delete', note }).catch(() => { throw workItemError('work_item_discuss_failed', 503); });
+          return opened.remove(id, guard(request));
         });
         // Only this authenticated, explicit user decision can enter done.
         routes.post('/api/work-items/:uid/verify', { bodyLimit: 4096 }, async request => {

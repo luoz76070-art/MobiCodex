@@ -82,6 +82,15 @@ async function service({ protocol = 17, visibility = 'shared' } = {}) {
       const known = state.sessions.get(message.sessionId);
       if ((message.type === 'session.subscribe' || message.type === 'session.history') && (!known || !visible(peer, known)))
         return send(peer, { type: 'response', requestId: message.requestId, ok: false, code: 'not_found', message: 'no' });
+      if (message.type === 'session.delete') {
+        const refuse = code => send(peer, { type: 'response', requestId: message.requestId, ok: false, code, message: 'no' });
+        if (!known) return refuse('not_found');
+        if (known.activeRun) return refuse('run_active');
+        if (state.busy > 0) { state.busy--; return refuse('native_busy'); }
+        state.sessions.delete(message.sessionId);
+        for (const other of state.peers) send(other, { type: 'session.deleted', sessionId: message.sessionId });
+        return send(peer, { type: 'response', requestId: message.requestId, ok: true, sessionId: message.sessionId });
+      }
       const all = state.events.get(message.sessionId) ?? [];
       if (message.type === 'session.subscribe') {
         // As the service: only what follows `afterSequence` when that fits a page, else the last page.
@@ -642,7 +651,45 @@ test('CC Desk lists waiting, running, idle and legacy rows, using only an open o
   watched.close();
   await until(() => ![...fake.peers].some(peer => peer.subscription === idle));
   assert.equal((await list()).get(idle).state, 'failed');
-  fake.sessions.get(idle).updatedAt = new Date(Date.now() + 60_000).toISOString();
+  await sleep(5); fake.update(idle, {}); await sleep(50);
   assert.equal((await list()).get(idle).state, 'idle');
   assert.equal(fake.frames.filter(frame => frame.type === 'session.subscribe').length, 1);
+});
+
+test('one signed-in connection is kept: the list follows what changes, and the next session opened takes it over', async t => {
+  const fake = await service(), id = fake.session(randomUUID(), 'one', MAC), instance = adapter(fake, null);
+  t.after(async () => { await instance.stop(); await fake.close(); });
+  await Promise.all([instance.listSessions(), instance.listSessions()]);
+  const added = fake.session(randomUUID(), 'two', MAC); fake.update(added, {}); await sleep(50);
+  assert.equal((await instance.listSessions()).sessions[0].id, added); assert.equal(fake.auths, 1);
+  const watched = await watcher(instance, id); await until(() => fake.auths === 2, 'another is made ready');
+  assert.equal([...fake.peers].filter(peer => peer.subscription === id).length, 1);
+  fake.record(id, randomUUID(), { type: 'text.delta', messageId: randomUUID(), text: '接着收' }); await until(() => watched.last().messages.at(-1)?.text === '接着收');
+  await until(() => fake.peers.size === 2); assert.equal((await instance.listSessions()).sessions.length, 2); assert.equal(fake.auths, 2);
+  for (const peer of fake.peers) if (!peer.subscription) peer.socket.terminate();
+  await sleep(50); assert.equal((await instance.listSessions()).sessions.length, 2); assert.equal(fake.auths, 3); assert.equal(watched.disconnected(), false);
+});
+
+test('the kept connection closes after its last use and with the window it signed in as', async t => {
+  const fake = await service(), control = await controlSocket(fake.url); fake.session(randomUUID(), 'one', MAC);
+  const brief = adapter(fake, null, {}, { directoryMs: 30 }), instance = adapter(fake, control);
+  t.after(async () => { await brief.stop(); await instance.stop(); await control.close(); await fake.close(); });
+  await brief.listSessions(); await until(() => fake.peers.size === 0, 'closed when unused');
+  await instance.listSessions(); assert.equal(fake.peers.size, 1);
+  await control.close(); await until(() => fake.peers.size === 0, 'gone with the window');
+});
+
+test('ending a session: its run is stopped over the window first, and deleting waits for that', async t => {
+  const fake = await service(), runs = { id: randomUUID(), status: 'running', connectionId: 'synthetic' };
+  const busy = fake.session(randomUUID(), 'busy', MAC, { activeRun: runs }), idle = fake.session(randomUUID(), 'idle', MAC), other = fake.session(randomUUID(), 'other', LAPTOP), stuck = fake.session(randomUUID(), 'stuck', MAC, { activeRun: runs });
+  const control = await controlSocket(fake.url, { answer: command => { if (command.sessionId === busy) setTimeout(() => fake.update(busy, { activeRun: null }), 30); return { ok: true, sessionId: command.sessionId }; } });
+  const instance = adapter(fake, control, {}, { endMs: 300 });
+  t.after(async () => { await instance.stop(); await control.close(); await fake.close(); });
+  assert.equal(await instance.endSession(busy, { remove: false }), 'ended'); assert.ok(fake.sessions.has(busy));
+  assert.deepEqual(control.commands.map(command => [command.type, command.sessionId, command.runId]), [['run.cancel', busy, runs.id]]);
+  fake.state.busy = 1; const watched = await watcher(instance, busy);
+  assert.equal(await instance.endSession(busy, { remove: true }), 'ended'); assert.ok(!fake.sessions.has(busy)); await until(() => watched.disconnected());
+  assert.equal(await instance.endSession(busy, { remove: true }), 'missing'); assert.equal(await instance.endSession(idle, { remove: true }), 'ended'); assert.equal(control.commands.length, 1);
+  await assert.rejects(instance.endSession(other, { remove: true }), { code: 'CCDESK_OTHER_DEVICE' }); await assert.rejects(instance.endSession(stuck, { remove: true }), { code: 'CCDESK_RUN_ACTIVE' });
+  assert.deepEqual([...fake.sessions.keys()], [other, stuck]);
 });
