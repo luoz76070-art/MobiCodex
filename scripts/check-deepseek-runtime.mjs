@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { harnessSupport } from '../plugins/mobile-deepseek/bridge.mjs';
+import { registerFixtureAgent } from './deepseek-check-fixtures.mjs';
 
 // Opt-in official-runtime check, including AgentLoop with a local-only adapter.
 // Never installs packages, loads user profiles or registers external providers.
@@ -140,7 +141,7 @@ try {
     followup(message) { sends++; try { session.append('user/message', message, { surfaceOp: 'append' }); } catch (error) { driveError = error; throw error; } },
     steer() { throw new Error('Unexpected steer'); }, cancel() { throw new Error('Unexpected cancel'); },
   };
-  const unregister = ctx.agents.register(handle);
+  const unregister = registerFixtureAgent(ctx, handle, testkit);
   await unregister;
   const id = (await json('/sessions')).sessions[0]?.id;
   assert.match(id, /^[0-9a-f-]{36}$/u);
