@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createDeepSeekBridge, harnessSupport } from '../plugins/mobile-deepseek/bridge.mjs';
+import { registerFixtureAgent } from './deepseek-check-fixtures.mjs';
 
 // Explicit, isolated official-service verification. No user profile, provider or model.
 const runtime = process.argv[2];
@@ -42,7 +43,7 @@ try {
   const session = testkit ? await testkit.createLiveSession(ctx, { id: sessionId, meta }) : ctx.sessions.create(sessionId, { meta });
   const agent = { id: session.id, session, ctx, status: 'running', inbox: { nextStep: [], nextTurn: [] },
     steer(message) { this.inbox.nextStep.push(message); }, followup() { assert.fail('no model task'); }, cancel() { assert.fail('no task interruption'); } };
-  await ctx.agents.register(agent);
+  await registerFixtureAgent(ctx, agent, testkit);
   session.append('turn/start', { turn: 1 }); session.append('step/start', { turn: 1, step: 1 });
   for (const event of ['approval/request', 'user-questions/request']) ctx.on(event, request => new Promise((resolve, reject) => {
     host.startRemoteEvent({ event, request, context: { agentId: agent.id, subject: agent, value: ctx }, resolve: outcome => resolve(outcome.value), reject });

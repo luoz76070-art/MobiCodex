@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createDeepSeekBridge, harnessSupport } from '../plugins/mobile-deepseek/bridge.mjs';
+import { registerFixtureAgent } from './deepseek-check-fixtures.mjs';
 
 // Explicit official-algorithm check. Only detached synthetic storage and handles, no model.
 const runtime = process.argv[2];
@@ -89,9 +90,13 @@ try {
     const agent = { id, session, ctx, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup(message) {
       admissions++; session.append('user/message', message, { surfaceOp: 'append' });
     }, steer() { assert.fail('cold send uses queue'); }, cancel() { assert.fail('no interruption'); } };
-    await ctx.agents.register(agent); return { agent };
+    await registerFixtureAgent(ctx, agent, testkit); return { agent };
   } };
-  const commands = new SessionCommandController({ agents: ctx.agents, attachments: { admitPromptContent: async content => content }, fileUploads: { bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }) } }, resolver, directory);
+  const commandContext = ctx.extend({
+    attachments: { admitPromptContent: async content => content },
+    fileUploads: { bindPrompt: () => ({ commit() {}, [Symbol.dispose]() {} }) },
+  });
+  const commands = new SessionCommandController(commandContext, resolver, directory);
   const service = Object.create(SessionController.prototype);
   service.ctx = { invocation: undefined, remoteAccess: { allows: () => true } }; service.listState = list; service.commands = commands;
   service[splitHistory ? 'historyController' : 'history'] = history;

@@ -11,7 +11,8 @@ export function createDeepSeekCatalog(ctx, token, retained = () => false) {
   let cached = null, cacheUntil = 0;
   const controller = () => {
     const service = ctx.get?.('sessionController') ?? ctx.sessionController;
-    if (!service || !['list', 'page', 'prompt'].every(key => typeof service[key] === 'function')) throw fail('HISTORY_UNAVAILABLE', 503);
+    if (!service || !['list', 'prompt'].every(key => typeof service[key] === 'function')
+      || (typeof service.events !== 'function' && typeof service.page !== 'function')) throw fail('HISTORY_UNAVAILABLE', 503);
     return service;
   };
   function identity(hostId) {
@@ -87,7 +88,9 @@ export function createDeepSeekCatalog(ctx, token, retained = () => false) {
           || !Number.isSafeInteger(observation.cursor) || observation.cursor < -1) throw fail('SESSION_CHANGED', 409);
         const throughSeq = cut?.throughSeq ?? observation.cursor;
         if (throughSeq > observation.cursor) throw fail('CURSOR_INVALID', 400);
-        const page = await controller().page({ address: { kind: 'session', sessionId: row.hostId }, throughSeq, ...(cut ? { beforeSeq: cut.beforeSeq } : {}), maxMessages: 40 }, signal);
+        const service = controller();
+        const readPage = typeof service.events === 'function' ? service.events : service.page;
+        const page = await readPage.call(service, { address: { kind: 'session', sessionId: row.hostId }, throughSeq, ...(cut ? { beforeSeq: cut.beforeSeq } : {}), maxMessages: 40 }, signal);
         signal.throwIfAborted();
         if (!Array.isArray(page?.records) || typeof page.hasMore !== 'boolean') throw fail('PROTOCOL_ERROR', 502);
         const events = page.records.map(record => {
